@@ -288,3 +288,6 @@ gradle-app.setting
 ### USER ###
 *.hprof
 /build-cache/
+
+# Release tooling (semantic-release)
+node_modules/
