@@ -9,8 +9,6 @@ on:
 jobs:
   semantic-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
-    # semantic-release pushes the tag and writes the release, issues and pull requests with the
-    # GitHub App token, so the workflow token only reads
     permissions:
       contents: read
     runs-on: ubuntu-latest
