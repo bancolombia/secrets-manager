@@ -1,9 +1,42 @@
 name: "release-actions"
+# Run by hand on master to make a release: semantic-release reads the commits since
+# the last tag and publishes the GitHub release. Publishing a release, by semantic-release or by
+# hand, publishes the library with the version of its tag
 on:
+  workflow_dispatch:
   release:
     types: [ released ]
 jobs:
+  semantic-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    # semantic-release pushes the tag and writes the release, issues and pull requests with the
+    # GitHub App token, so the workflow token only reads
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate a token
+        id: generate_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.APP_ID_ADMIN_GITHUB }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY_ADMIN_GITHUB }}
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.generate_token.outputs.token }}
+      - name: Set up NodeJS
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Set up Semantic Release
+        run: npm -g install @semantic-release/git semantic-release
+      - name: Semantic Release
+        run: npx semantic-release
+        env:
+          GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
+
   release:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
       - name: Generate a token
