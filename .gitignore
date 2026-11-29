@@ -289,5 +289,4 @@ gradle-app.setting
 *.hprof
 /build-cache/
 
-# Release tooling (semantic-release)
 node_modules/
