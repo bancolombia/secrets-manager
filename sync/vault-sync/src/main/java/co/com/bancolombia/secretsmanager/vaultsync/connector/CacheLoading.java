@@ -53,7 +53,7 @@ final class CacheLoading<K, V> {
             }
             future.complete(value);
             return value;
-        } catch (SecretException | RuntimeException | Error e) {
+        } catch (SecretException | RuntimeException e) {
             // Leave the map first, so waiters that load again do not find this failed load
             inFlight.remove(key, future);
             if (causedByInterruption(e)) {
@@ -66,7 +66,8 @@ final class CacheLoading<K, V> {
         } finally {
             inFlight.remove(key, future);
             if (!future.isDone()) {
-                // Only reachable if the loader sneaky-throws a checked exception; never leave waiters blocked
+                // Reached when the loader throws an Error or sneaky-throws a checked exception: never leave waiters
+                // blocked. The original throwable still reaches this thread
                 future.completeExceptionally(new SecretException("Vault call did not complete"));
             }
         }
