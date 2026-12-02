@@ -45,10 +45,11 @@ class AWSParameterStoreConnectorTest {
     }
 
     @Test
-    void shouldThrowExceptionWhenSecretIsNotAString() {
+    void shouldThrowExceptionWhenParameterHasNoValue() {
         prepareClient(null, true);
         connector = new AWSParameterStoreConnector("us-east-1", builder);
-        assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertEquals("Parameter secretName has no value", ex.getMessage());
     }
 
     @Test

@@ -57,11 +57,13 @@ class AWSParameterStoreConnectorAsyncTest {
     }
 
     @Test
-    void shouldThrowExceptionWhenSecretIsNotAString() {
+    void shouldThrowExceptionWhenParameterHasNoValue() {
         prepareClient(null, true);
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectSubscription()
-                .verifyError(SecretException.class);
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Parameter secretName has no value".equals(err.getMessage()))
+                .verify();
     }
 
     @Test
