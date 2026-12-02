@@ -10,6 +10,7 @@ import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.services.ssm.SsmAsyncClient;
 import software.amazon.awssdk.services.ssm.SsmAsyncClientBuilder;
 import software.amazon.awssdk.services.ssm.model.GetParameterRequest;
+import software.amazon.awssdk.services.ssm.model.GetParameterResponse;
 
 import java.net.URI;
 import java.util.concurrent.TimeUnit;
@@ -47,16 +48,15 @@ public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
     }
 
     private Mono<String> getSecretValue(String secretName) {
-        GetParameterRequest getParameterRequest = GetParameterRequest.builder().name(secretName).build();
+        GetParameterRequest getParameterRequest = GetParameterRequest.builder()
+                .name(secretName)
+                .withDecryption(true)
+                .build();
         return Mono.fromFuture(() -> client.getParameter(getParameterRequest))
+                .mapNotNull(GetParameterResponse::parameter)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(new SecretException("Secret value is null"))))
-                .flatMap(secretResult -> {
-                    if (secretResult.parameter().value() != null) {
-                        String result = secretResult.parameter().value();
-                        return Mono.just(result);
-                    }
-                    return Mono.error(new SecretException("Secret value is not a String"));
-                })
+                .flatMap(parameter -> Mono.justOrEmpty(parameter.value())
+                        .switchIfEmpty(Mono.error(() -> new SecretException("Secret value is not a String"))))
                 .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
                 .doOnError(err -> logger.warning("Error retrieving the secret: " + err.getMessage()));
     }

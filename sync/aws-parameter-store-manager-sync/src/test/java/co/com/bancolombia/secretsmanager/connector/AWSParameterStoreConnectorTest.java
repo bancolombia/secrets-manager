@@ -3,6 +3,7 @@ package co.com.bancolombia.secretsmanager.connector;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.services.ssm.SsmClient;
@@ -15,7 +16,9 @@ import software.amazon.awssdk.services.ssm.model.ParameterNotFoundException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -33,6 +36,28 @@ class AWSParameterStoreConnectorTest {
         connector = new AWSParameterStoreConnector("us-east-1", builder);
         String secretValue = connector.getSecret("secretName");
         assertEquals("secretValue", secretValue);
+    }
+
+    @Test
+    void shouldRequestParameterWithDecryption() throws SecretException {
+        prepareClient("secretValue", true);
+        connector = new AWSParameterStoreConnector("us-east-1", builder);
+        connector.getSecret("secretName");
+
+        ArgumentCaptor<GetParameterRequest> captor = ArgumentCaptor.forClass(GetParameterRequest.class);
+        verify(client).getParameter(captor.capture());
+        assertEquals("secretName", captor.getValue().name());
+        assertTrue(captor.getValue().withDecryption());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenParameterIsNull() {
+        prepareClient(null, false, false);
+        connector = new AWSParameterStoreConnector("us-east-1", builder);
+        when(client.getParameter(any(GetParameterRequest.class))).thenReturn(GetParameterResponse.builder().build());
+
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertEquals("Secret value is null", ex.getMessage());
     }
 
     @Test
