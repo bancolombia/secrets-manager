@@ -30,7 +30,7 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
     private final HttpClient httpClient;
     private final VaultSecretsManagerProperties properties;
     private final VaultAuthenticator vaultAuthenticator;
-    private final Cache<String, String> cache;
+    private final CacheLoading<String, String> cache;
 
     public VaultSecretsManagerConnectorSync(HttpClient httpClient,
                                             VaultAuthenticator vaultAuthenticator,
@@ -38,17 +38,12 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
         this.httpClient = httpClient;
         this.properties = properties;
         this.vaultAuthenticator = vaultAuthenticator;
-        this.cache = initCache();
+        this.cache = new CacheLoading<>(initCache());
     }
 
     @Override
     public String getSecret(String secretName) throws SecretException {
-        String secret = cache.getIfPresent(secretName);
-        if (secret == null) {
-            secret = getSecretValue(secretName);
-            cache.put(secretName, secret);
-        }
-        return secret;
+        return cache.get(secretName, () -> getSecretValue(secretName));
     }
 
     private String getSecretValue(String secretName) throws SecretException {
