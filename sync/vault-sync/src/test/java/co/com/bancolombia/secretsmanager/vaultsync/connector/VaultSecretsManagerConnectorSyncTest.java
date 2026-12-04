@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -146,6 +148,8 @@ class VaultSecretsManagerConnectorSyncTest {
 
             assertEquals("{\"errors\":[\"permission denied\"]}", ex.getMessage());
             assertEquals("hvs.dummy", server.takeRequest().getHeader("X-Vault-Token"));
+            // A token that cannot be discarded is not retried
+            assertEquals(1, server.getRequestCount());
         } finally {
             server.shutdown();
         }
@@ -395,6 +399,67 @@ class VaultSecretsManagerConnectorSyncTest {
         } finally {
             server.shutdown();
         }
+    }
+
+    @SneakyThrows
+    @Test
+    void testRejectedTokenIsReplacedAndReadRetried() {
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse().setResponseCode(403).setBody("{\"errors\":[\"permission denied\"]}"));
+        server.enqueue(new MockResponse()
+                .addHeader("Content-Type", "application/json")
+                .setBody(secretPayload()));
+        server.start();
+        AuthResponse first = AuthResponse.builder().clientToken("hvs.first").build();
+        when(authenticator.login()).thenReturn(first, AuthResponse.builder().clientToken("hvs.second").build());
+        when(authenticator.discardIfInvalid(first)).thenReturn(true);
+        VaultSecretsManagerConnectorSync connector = connectorWithRoleId(server);
+
+        try {
+            assertTrue(connector.getSecret("/path1/foo/bar").contains("jhon"));
+            assertEquals("hvs.first", server.takeRequest().getHeader("X-Vault-Token"));
+            assertEquals("hvs.second", server.takeRequest().getHeader("X-Vault-Token"));
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testReadIsRetriedOnlyOnce() {
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse().setResponseCode(403).setBody("{\"errors\":[\"permission denied\"]}"));
+        server.enqueue(new MockResponse().setResponseCode(403).setBody("{\"errors\":[\"still denied\"]}"));
+        server.start();
+        when(authenticator.login()).thenReturn(AuthResponse.builder().clientToken("hvs.first").build(),
+                AuthResponse.builder().clientToken("hvs.second").build());
+        when(authenticator.discardIfInvalid(Mockito.any())).thenReturn(true);
+        VaultSecretsManagerConnectorSync connector = connectorWithRoleId(server);
+
+        try {
+            SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("/path1/foo/bar"));
+            assertEquals("{\"errors\":[\"still denied\"]}", ex.getMessage());
+            assertEquals(2, server.getRequestCount());
+            verify(authenticator, times(1)).discardIfInvalid(Mockito.any());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    private VaultSecretsManagerConnectorSync connectorWithRoleId(MockWebServer server) {
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .port(server.getPort())
+                .ssl(false)
+                .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxx")
+                .build();
+        HttpClient httpClient = VaultSecretManagerConfigurator.builder()
+                .withProperties(properties)
+                .build()
+                .getHttpClient();
+        return new VaultSecretsManagerConnectorSync(httpClient, authenticator, properties);
     }
 
     private String secretPayload() {

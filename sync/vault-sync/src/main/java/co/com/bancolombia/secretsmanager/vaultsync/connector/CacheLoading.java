@@ -46,6 +46,14 @@ final class CacheLoading<K, V> {
         return value;
     }
 
+    /**
+     * Removes the entry of {@code key} only while it is still {@code value}, so an entry that another caller has
+     * already loaded again is kept.
+     */
+    void invalidate(K key, V value) {
+        cache.asMap().remove(key, value);
+    }
+
     private V loadOwned(K key, CompletableFuture<V> future, Loader<V> loader) throws SecretException {
         try {
             // Another thread may have finished loading this key after the first cache lookup
