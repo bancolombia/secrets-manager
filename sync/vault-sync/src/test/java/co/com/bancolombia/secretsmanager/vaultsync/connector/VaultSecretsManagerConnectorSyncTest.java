@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -438,7 +440,7 @@ class VaultSecretsManagerConnectorSyncTest {
             SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("/path1/foo/bar"));
             assertEquals("{\"errors\":[\"still denied\"]}", ex.getMessage());
             assertEquals(2, server.getRequestCount());
-            Mockito.verify(authenticator, Mockito.times(1)).discardIfInvalid(Mockito.any());
+            verify(authenticator, times(1)).discardIfInvalid(Mockito.any());
         } finally {
             server.shutdown();
         }

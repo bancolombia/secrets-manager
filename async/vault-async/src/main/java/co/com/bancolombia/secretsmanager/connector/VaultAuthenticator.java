@@ -85,10 +85,8 @@ public class VaultAuthenticator {
             return Mono.just(false);
         }
         return isTokenRejected(rejected.getClientToken())
+                .filter(Boolean::booleanValue)
                 .map(invalid -> {
-                    if (!invalid) {
-                        return false;
-                    }
                     if (properties.isRoleCredentialsProvided()) {
                         removeIfSettledTo(properties.getRoleId(), rejected);
                     }
@@ -96,7 +94,8 @@ public class VaultAuthenticator {
                         removeIfSettledTo(properties.getVaultRoleForK8sAuth(), rejected);
                     }
                     return true;
-                });
+                })
+                .defaultIfEmpty(false);
     }
 
     /**

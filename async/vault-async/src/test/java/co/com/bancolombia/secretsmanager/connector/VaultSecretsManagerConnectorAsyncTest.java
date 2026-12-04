@@ -24,6 +24,8 @@ import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -228,7 +230,7 @@ class VaultSecretsManagerConnectorAsyncTest {
                             && "{\"errors\":[\"still denied\"]}".equals(err.getMessage()))
                     .verify();
             assertEquals(2, server.getRequestCount());
-            Mockito.verify(authenticator, Mockito.times(1)).discardIfInvalid(Mockito.any());
+            verify(authenticator, times(1)).discardIfInvalid(Mockito.any());
         } finally {
             server.shutdown();
         }

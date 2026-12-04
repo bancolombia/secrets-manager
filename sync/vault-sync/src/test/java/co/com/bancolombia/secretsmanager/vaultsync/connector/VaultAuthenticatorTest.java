@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -208,8 +209,8 @@ class VaultAuthenticatorTest {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
 
             assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
-            // A 1 s lease is cached for 800 ms
-            Thread.sleep(1000);
+            // A 1 s lease is cached for 800 ms: wait 1 s for the entry to expire (nothing counts the latch down)
+            assertFalse(new CountDownLatch(1).await(1, TimeUnit.SECONDS));
             assertEquals("hvs.second", vaultAuthenticator.login().getClientToken());
             assertEquals(2, server.getRequestCount());
         } finally {
