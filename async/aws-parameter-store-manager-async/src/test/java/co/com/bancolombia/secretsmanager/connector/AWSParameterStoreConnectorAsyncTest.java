@@ -5,6 +5,7 @@ import co.com.bancolombia.secretsmanager.config.AWSParameterStoreConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.test.StepVerifier;
@@ -19,7 +20,10 @@ import software.amazon.awssdk.services.ssm.model.ParameterNotFoundException;
 
 import java.util.concurrent.CompletableFuture;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -46,6 +50,30 @@ class AWSParameterStoreConnectorAsyncTest {
         prepareClient("secretValue", true);
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectNext("secretValue").expectComplete().verify();
+    }
+
+    @Test
+    void shouldRequestParameterWithDecryption() {
+        prepareClient("secretValue", true);
+        StepVerifier.create(connector.getSecret("secretName"))
+                .expectNext("secretValue").expectComplete().verify();
+
+        ArgumentCaptor<GetParameterRequest> captor = ArgumentCaptor.forClass(GetParameterRequest.class);
+        verify(client).getParameter(captor.capture());
+        assertEquals("secretName", captor.getValue().name());
+        assertTrue(captor.getValue().withDecryption());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenParameterIsNull() {
+        prepareClient(null, false, false);
+        when(client.getParameter(any(GetParameterRequest.class)))
+                .thenReturn(CompletableFuture.completedFuture(GetParameterResponse.builder().build()));
+
+        StepVerifier.create(connector.getSecret("secretName"))
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Secret value is null".equals(err.getMessage()))
+                .verify();
     }
 
     @Test

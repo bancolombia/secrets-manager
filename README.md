@@ -125,6 +125,10 @@ dependencies {
 }
 ```
 
+> **Since 4.6.0:** parameters are read with `WithDecryption=true`, so `SecureString` values are returned in plain
+> text. The credentials need `ssm:GetParameter` and, for `SecureString` parameters, `kms:Decrypt` on the KMS key that
+> encrypts them.
+
 ```java
 import co.com.bancolombia.secretsmanager.api.GenericManager;
 import co.com.bancolombia.secretsmanager.connector.AWSParameterStoreConnector;
@@ -326,6 +330,10 @@ dependencies {
     implementation 'com.github.bancolombia:aws-parameter-store-manager-async:<version>'
 }
 ```
+
+> **Since 4.6.0:** parameters are read with `WithDecryption=true`, so `SecureString` values are returned in plain
+> text. The credentials need `ssm:GetParameter` and, for `SecureString` parameters, `kms:Decrypt` on the KMS key that
+> encrypts them.
 
 Define your configuration:
 
