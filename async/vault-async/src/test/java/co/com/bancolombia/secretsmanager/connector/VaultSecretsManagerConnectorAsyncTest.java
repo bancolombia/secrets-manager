@@ -192,6 +192,96 @@ class VaultSecretsManagerConnectorAsyncTest {
         server.shutdown();
     }
 
+    @SneakyThrows
+    @Test
+    void testRejectedTokenIsReplacedAndReadRetried() {
+        MockWebServer server = startServer(forbidden("permission denied"), new MockResponse()
+                .addHeader("Content-Type", "application/json")
+                .setBody(secretPayload()));
+        AuthResponse first = AuthResponse.builder().clientToken("hvs.first").build();
+        when(authenticator.login()).thenReturn(Mono.just(first))
+                .thenReturn(Mono.just(AuthResponse.builder().clientToken("hvs.second").build()));
+        when(authenticator.discardIfInvalid(first)).thenReturn(Mono.just(true));
+
+        try {
+            StepVerifier.create(connector(server).getSecret("/path1/foo/bar"))
+                    .expectNextMatches(secret -> secret.contains("jhon"))
+                    .verifyComplete();
+            assertEquals("hvs.first", server.takeRequest().getHeader("X-Vault-Token"));
+            assertEquals("hvs.second", server.takeRequest().getHeader("X-Vault-Token"));
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testReadIsRetriedOnlyOnce() {
+        MockWebServer server = startServer(forbidden("permission denied"), forbidden("still denied"));
+        when(authenticator.login()).thenReturn(Mono.just(AuthResponse.builder().clientToken("hvs.first").build()))
+                .thenReturn(Mono.just(AuthResponse.builder().clientToken("hvs.second").build()));
+        when(authenticator.discardIfInvalid(Mockito.any())).thenReturn(Mono.just(true));
+
+        try {
+            StepVerifier.create(connector(server).getSecret("/path1/foo/bar"))
+                    .expectErrorMatches(err -> err instanceof SecretException
+                            && "{\"errors\":[\"still denied\"]}".equals(err.getMessage()))
+                    .verify();
+            assertEquals(2, server.getRequestCount());
+            Mockito.verify(authenticator, Mockito.times(1)).discardIfInvalid(Mockito.any());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testTokenThatCannotBeDiscardedIsNotRetried() {
+        MockWebServer server = startServer(forbidden("permission denied"));
+        when(authenticator.login()).thenReturn(Mono.just(AuthResponse.builder().clientToken("hvs.dummy").build()));
+        when(authenticator.discardIfInvalid(Mockito.any())).thenReturn(Mono.just(false));
+
+        try {
+            StepVerifier.create(connector(server).getSecret("/path1/foo/bar"))
+                    .expectErrorMatches(err -> err instanceof SecretException
+                            && "{\"errors\":[\"permission denied\"]}".equals(err.getMessage()))
+                    .verify();
+            assertEquals(1, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    private MockWebServer startServer(MockResponse... responses) {
+        MockWebServer server = new MockWebServer();
+        for (MockResponse response : responses) {
+            server.enqueue(response);
+        }
+        server.start();
+        return server;
+    }
+
+    private MockResponse forbidden(String error) {
+        return new MockResponse().setResponseCode(403).setBody("{\"errors\":[\"" + error + "\"]}");
+    }
+
+    @SneakyThrows
+    private VaultSecretsManagerConnectorAsync connector(MockWebServer server) {
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .port(server.getPort())
+                .ssl(false)
+                .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxx")
+                .build();
+        HttpClient httpClient = VaultSecretManagerConfigurator.builder()
+                .withProperties(properties)
+                .build()
+                .getHttpClient();
+        return new VaultSecretsManagerConnectorAsync(httpClient, authenticator, properties);
+    }
+
     private String secretPayload() {
         return """
                 {

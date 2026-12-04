@@ -24,6 +24,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 /**
@@ -32,6 +33,9 @@ import java.util.logging.Logger;
 public class VaultAuthenticator {
     private final Logger logger = Logger.getLogger("connector.VaultAuthenticator");
     private static final String CONTENT_TYPE_HEADER = "Content-Type";
+    private static final String TOKEN_HEADER = "X-Vault-Token";
+    private static final String LOOKUP_SELF_PATH = "/auth/token/lookup-self"; // NOSONAR
+    private static final int HTTP_FORBIDDEN = 403;
     private final HttpClient httpClient;
     private final VaultSecretsManagerProperties properties;
     private final AsyncCache<String, AuthResponse> cache;
@@ -63,6 +67,66 @@ public class VaultAuthenticator {
                         new SecretException("Could not perform login with vault. Please check your configuration")
                 )))
                 .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e));
+    }
+
+    /**
+     * Called when Vault rejects a request with 403, which it answers both for an invalid token and for a policy that
+     * denies the path. Asks Vault whether the token is still valid and, only if it is not, drops it so the next
+     * {@link #login()} gets a new one. A token that another caller already replaced is left alone. The check calls
+     * {@code auth/token/lookup-self}, which Vault's {@code default} policy allows; a token without that permission
+     * is treated as invalid, so every 403 makes it log in again.
+     *
+     * @param rejected the response {@link #login()} emitted for the token of the rejected request
+     * @return {@code true} if the token was invalid and a new login can replace it; {@code false} if the token is
+     *         still valid, Vault could not tell, or it is the configured one
+     */
+    public Mono<Boolean> discardIfInvalid(AuthResponse rejected) {
+        if (properties.isTokenProvided()) {
+            return Mono.just(false);
+        }
+        return isTokenRejected(rejected.getClientToken())
+                .map(invalid -> {
+                    if (!invalid) {
+                        return false;
+                    }
+                    if (properties.isRoleCredentialsProvided()) {
+                        removeIfSettledTo(properties.getRoleId(), rejected);
+                    }
+                    if (properties.isRoleNameForK8sProvided()) {
+                        removeIfSettledTo(properties.getVaultRoleForK8sAuth(), rejected);
+                    }
+                    return true;
+                });
+    }
+
+    /**
+     * Only a 403 from {@code lookup-self} means the token is invalid. Any other answer, or no answer, keeps the token,
+     * so the caller reports the original 403.
+     */
+    private Mono<Boolean> isTokenRejected(String token) {
+        return Mono.fromSupplier(() ->
+                        HttpRequest.newBuilder()
+                                .uri(URI.create(this.properties.buildUrl() + LOOKUP_SELF_PATH))
+                                .timeout(Duration.ofSeconds(5))
+                                .header(TOKEN_HEADER, token)
+                                .GET()
+                                .build())
+                .flatMap(request -> Mono.fromFuture(httpClient.sendAsync(request,
+                        HttpResponse.BodyHandlers.discarding())))
+                .map(response -> response.statusCode() == HTTP_FORBIDDEN)
+                .onErrorReturn(false);
+    }
+
+    /**
+     * Removes the entry of {@code key} only while it holds a completed {@code rejected}. Unlike the synchronous view's
+     * {@code remove(key, value)}, it never waits for a login in progress, so it does not block the calling thread.
+     */
+    private void removeIfSettledTo(String key, AuthResponse rejected) {
+        CompletableFuture<AuthResponse> current = cache.asMap().get(key);
+        if (current != null && current.isDone() && !current.isCompletedExceptionally()
+                && rejected.equals(current.getNow(null))) {
+            cache.asMap().remove(key, current);
+        }
     }
 
     private Mono<AuthResponse> useTokenIfProvided() {

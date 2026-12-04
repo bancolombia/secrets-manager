@@ -2,10 +2,12 @@ package co.com.bancolombia.secretsmanager.connector;
 
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.vault.K8sTokenReader;
+import co.com.bancolombia.secretsmanager.vault.auth.AuthResponse;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
@@ -18,6 +20,8 @@ import java.net.http.HttpResponse;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -197,6 +201,134 @@ class VaulAuthenticatorTest {
 
         assertEquals("/v1/auth/approle/login", server.takeRequest().getPath());
         server.shutdown();
+    }
+
+    @SneakyThrows
+    @Test
+    void testTokenIsNotReusedAfterItsLease() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 1), authResponse("hvs.second", 1));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+
+            assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+            // A 1 s lease is cached for 800 ms
+            Thread.sleep(1000);
+            assertEquals("hvs.second", vaultAuthenticator.login().block().getClientToken());
+            assertEquals(2, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testInvalidTokenIsDiscardedAndReplacedOnNextLogin() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600), lookupSelf(403),
+                authResponse("hvs.second", 600), lookupSelf(403));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login().block();
+
+            assertEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
+            server.takeRequest();
+            RecordedRequest lookup = server.takeRequest();
+            assertEquals("/v1/auth/token/lookup-self", lookup.getPath());
+            assertEquals("hvs.first", lookup.getHeader("X-Vault-Token"));
+            assertEquals("hvs.second", vaultAuthenticator.login().block().getClientToken());
+            // Discarding the old token again keeps the new one
+            assertEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
+            assertEquals("hvs.second", vaultAuthenticator.login().block().getClientToken());
+            assertEquals(4, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testValidTokenIsKeptWhenVaultDeniesThePath() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600), lookupSelf(200));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login().block();
+
+            assertNotEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
+            assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+            assertEquals(2, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testTokenIsKeptWhenVaultCannotTellIfItIsValid() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600), lookupSelf(500));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login().block();
+
+            assertNotEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
+            assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+            assertEquals(2, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testConfiguredTokenIsNotDiscarded() {
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .token("hvs.configured")
+                .build();
+        VaultAuthenticator vaultAuthenticator = VaultSecretManagerConfigurator.builder()
+                .withProperties(properties)
+                .build()
+                .getVaultAuthenticator();
+
+        assertNotEquals(
+                Boolean.TRUE,
+                vaultAuthenticator.discardIfInvalid(AuthResponse.builder().clientToken("hvs.configured").build())
+                        .block()
+        );
+    }
+
+    @SneakyThrows
+    private MockWebServer startAuthServer(MockResponse... responses) {
+        MockWebServer server = new MockWebServer();
+        for (MockResponse response : responses) {
+            server.enqueue(response);
+        }
+        server.start();
+        return server;
+    }
+
+    @SneakyThrows
+    private VaultAuthenticator roleIdAuthenticator(MockWebServer server) {
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .port(server.getPort())
+                .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxxx")
+                .build();
+        return VaultSecretManagerConfigurator.builder()
+                .withProperties(properties)
+                .build()
+                .getVaultAuthenticator();
+    }
+
+    private MockResponse authResponse(String token, long leaseSeconds) {
+        return new MockResponse()
+                .addHeader("Content-Type", "application/json")
+                .setBody(buildSuccessAuthResponse()
+                        .replace("hvs.dummytoken", token)
+                        .replace("\"lease_duration\": 600", "\"lease_duration\": " + leaseSeconds));
+    }
+
+    private MockResponse lookupSelf(int status) {
+        return new MockResponse().setResponseCode(status).setBody("{}");
     }
 
     private String buildSuccessAuthResponse() {

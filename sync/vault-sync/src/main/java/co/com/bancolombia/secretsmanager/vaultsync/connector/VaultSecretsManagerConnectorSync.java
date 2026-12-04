@@ -3,6 +3,7 @@ package co.com.bancolombia.secretsmanager.vaultsync.connector;
 import co.com.bancolombia.secretsmanager.api.GenericManager;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.commons.utils.GsonUtils;
+import co.com.bancolombia.secretsmanager.vault.auth.AuthResponse;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
 import co.com.bancolombia.secretsmanager.vault.secret.SecretResponse;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -24,6 +25,7 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
 
     private static final String CONTENT_TYPE_HEADER = "Content-Type";
     private static final String AUTH_HEADER = "X-Vault-Token";
+    private static final int HTTP_FORBIDDEN = 403;
     private static final String ERROR_TEMPLATE = "Error performing operation with vault: %s";
 
 
@@ -47,33 +49,37 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
     }
 
     private String getSecretValue(String secretName) throws SecretException {
+        AuthResponse auth = vaultAuthenticator.login();
+        HttpResponse<String> httpResponse = send(secretName, auth.getClientToken());
+        if (httpResponse.statusCode() == HTTP_FORBIDDEN && vaultAuthenticator.discardIfInvalid(auth)) {
+            // Vault says the token expired or was revoked before its cache entry did: log in again once
+            httpResponse = send(secretName, vaultAuthenticator.login().getClientToken());
+        }
+        if (httpResponse.statusCode() != 200) {
+            throw new SecretException(httpResponse.body());
+        }
+        SecretResponse secretResponse = GsonUtils.getInstance().stringToModel(httpResponse.body(),
+                SecretResponse.class);
+        return GsonUtils.getInstance().modelToString(secretResponse.getData().getData());
+    }
+
+    private HttpResponse<String> send(String secretName, String token) throws SecretException {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(this.properties.buildUrl() +
                         properties.getBaseSecrets() + secretName))
                 .timeout(Duration.ofSeconds(5))
                 .header(CONTENT_TYPE_HEADER, "application/json")
-                .header(AUTH_HEADER, getToken())
+                .header(AUTH_HEADER, token)
                 .GET()
                 .build();
         try {
-            HttpResponse<String> httpResponse = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (httpResponse.statusCode() != 200) {
-                throw new SecretException(httpResponse.body());
-            } else {
-                SecretResponse secretResponse = GsonUtils.getInstance().stringToModel(httpResponse.body(),
-                        SecretResponse.class);
-                return GsonUtils.getInstance().modelToString(secretResponse.getData().getData());
-            }
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
             throw new SecretException(String.format(ERROR_TEMPLATE, Objects.toString(e.getMessage(), e.toString())), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new SecretException(String.format(ERROR_TEMPLATE, Objects.toString(e.getMessage(), e.toString())), e);
         }
-    }
-
-    private String getToken() throws SecretException {
-        return vaultAuthenticator.login().getClientToken();
     }
 
     @Override
