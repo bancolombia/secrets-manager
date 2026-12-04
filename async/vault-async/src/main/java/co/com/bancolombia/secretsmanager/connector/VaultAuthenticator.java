@@ -6,9 +6,11 @@ import co.com.bancolombia.secretsmanager.vault.K8sTokenReader;
 import co.com.bancolombia.secretsmanager.vault.auth.AuthResponse;
 import co.com.bancolombia.secretsmanager.vault.auth.K8sAuth;
 import co.com.bancolombia.secretsmanager.vault.auth.RoleAuth;
+import co.com.bancolombia.secretsmanager.vault.auth.TokenCacheTime;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
 import com.github.benmanes.caffeine.cache.AsyncCache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Expiry;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
@@ -22,7 +24,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 /**
@@ -61,8 +62,7 @@ public class VaultAuthenticator {
                 .switchIfEmpty(Mono.defer(() -> Mono.error(
                         new SecretException("Could not perform login with vault. Please check your configuration")
                 )))
-                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
-                .doOnSuccess(this::checkLeaseDurationAgainstCacheExpTime);
+                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e));
     }
 
     private Mono<AuthResponse> useTokenIfProvided() {
@@ -147,24 +147,11 @@ public class VaultAuthenticator {
                 .doOnError(err -> logger.severe("Error performing operation with vault: " + err.getMessage()));
     }
 
-    private void checkLeaseDurationAgainstCacheExpTime(AuthResponse authResponse) {
-        if (!authResponse.isRenewable()) {
-            return;
-        }
-        var leaseInSeconds = authResponse.getLeaseDuration();
-        var cacheExpTime = properties.getAuthCacheProperties().getExpireAfter();
-        if (cacheExpTime > leaseInSeconds) {
-            logger.warning("The configured token cache expiration time is greater " +
-                    "than the maximum lease duration of the token. Calling Vault operations using such token, " +
-                    "will fail when the token expires. Adjust your cache expiration to be similar to vault's token" +
-                    "lease duration!!!");
-        }
-    }
-
     private AsyncCache<String, AuthResponse> initCache() {
+        long maxSeconds = TokenCacheTime.requireValidMax(properties.getAuthCacheProperties().getExpireAfter());
         return Caffeine.newBuilder()
                 .maximumSize(properties.getAuthCacheProperties().getMaxSize())
-                .expireAfterWrite(properties.getAuthCacheProperties().getExpireAfter(), TimeUnit.SECONDS)
+                .expireAfter(Expiry.creating((String key, AuthResponse auth) -> TokenCacheTime.of(auth, maxSeconds)))
                 .buildAsync();
     }
 
