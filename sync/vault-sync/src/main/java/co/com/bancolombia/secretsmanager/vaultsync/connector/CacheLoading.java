@@ -15,6 +15,9 @@ import java.util.concurrent.ExecutionException;
  * waiting for it gets a {@link SecretException} caused by it. If the load fails because of an {@link InterruptedException},
  * the waiting callers are not interrupted, so one of them loads the entry again.
  * <p>
+ * A loader must not call {@link #get} on the same instance for the same key: it would wait for its own load and
+ * block forever. Loaders that call into each other's keys can deadlock the same way.
+ * <p>
  * Loads in progress are tracked here rather than in a Caffeine {@code AsyncCache}, because Caffeine logs every
  * failed asynchronous load and Vault errors must not be logged.
  */
