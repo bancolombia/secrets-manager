@@ -36,7 +36,7 @@ public class VaultAuthenticator {
 
     private final HttpClient httpClient;
     private final VaultSecretsManagerProperties properties;
-    private final Cache<String, AuthResponse> cache;
+    private final CacheLoading<String, AuthResponse> cache;
     private final K8sTokenReader k8sTokenReader;
     private final Gson gson = new Gson();
     private final Type mapType = new TypeToken<Map<String, String>>() {}.getType();
@@ -47,7 +47,7 @@ public class VaultAuthenticator {
         this.httpClient = httpClient;
         this.properties = properties;
         this.k8sTokenReader = k8sTokenReader;
-        this.cache = initCache();
+        this.cache = new CacheLoading<>(initCache());
     }
 
     /**
@@ -85,11 +85,7 @@ public class VaultAuthenticator {
     private AuthResponse loginWithRoleId() throws SecretException {
         AuthResponse response = null;
         if (properties.isRoleCredentialsProvided()) {
-            response = cache.getIfPresent(properties.getRoleId());
-            if (response == null) {
-                response = performLoginByRoleId();
-                cache.put(properties.getRoleId(), response);
-            }
+            response = cache.get(properties.getRoleId(), this::performLoginByRoleId);
         }
         return response;
     }
@@ -97,11 +93,7 @@ public class VaultAuthenticator {
     private AuthResponse loginK8s() throws SecretException {
         AuthResponse response = null;
         if (properties.isRoleNameForK8sProvided()) {
-            response = cache.getIfPresent(properties.getVaultRoleForK8sAuth());
-            if (response == null) {
-                response = performLoginWithK8s();
-                cache.put(properties.getVaultRoleForK8sAuth(), response);
-            }
+            response = cache.get(properties.getVaultRoleForK8sAuth(), this::performLoginWithK8s);
         }
         return response;
     }
