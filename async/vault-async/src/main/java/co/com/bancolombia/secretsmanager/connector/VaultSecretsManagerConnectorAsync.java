@@ -11,11 +11,15 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import reactor.core.publisher.Mono;
 
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.logging.Logger;
 
 /**
@@ -52,7 +56,7 @@ public class VaultSecretsManagerConnectorAsync implements GenericManagerAsync {
                 .map(token ->
                         HttpRequest.newBuilder()
                                 .uri(URI.create(this.properties.buildUrl() +
-                                        properties.getBaseSecrets() + secretName))
+                                        properties.getBaseSecrets() + encodeSecretPath(secretName)))
                                 .timeout(Duration.ofSeconds(5))
                                 .header(CONTENT_TYPE_HEADER, "application/json")
                                 .header(AUTH_HEADER, token)
@@ -72,6 +76,25 @@ public class VaultSecretsManagerConnectorAsync implements GenericManagerAsync {
                 .map(data -> GsonUtils.getInstance().modelToString(data.getData().getData()))
                 .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
                 .doOnError(err -> logger.severe("Error retrieving secret from vault: " + err.getMessage()));
+    }
+
+    /**
+     * Percent-encode each path segment of a secret name, matching
+     * {@code VaultSecretsManagerConnectorSync}: a space becomes %20, and a name
+     * containing "/" still addresses nested paths.
+     */
+    static String encodeSecretPath(String secretName) {
+        if (secretName == null || secretName.isEmpty()) {
+            return secretName;
+        }
+        return Arrays.stream(secretName.split("/", -1))
+                .map(VaultSecretsManagerConnectorAsync::encodePathSegment)
+                .collect(Collectors.joining("/"));
+    }
+
+    private static String encodePathSegment(String segment) {
+        // URLEncoder is form-oriented (+ for space); path segments need %20 instead.
+        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private Mono<String> getToken() {

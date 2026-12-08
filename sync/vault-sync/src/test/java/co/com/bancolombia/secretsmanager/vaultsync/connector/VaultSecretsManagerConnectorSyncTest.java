@@ -117,6 +117,23 @@ class VaultSecretsManagerConnectorSyncTest {
 
     @SneakyThrows
     @Test
+    void testInvalidBaseSecretsIsWrappedInSecretException() {
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .port(8200)
+                .ssl(false)
+                .baseSecrets("/kv/data/bad path/")
+                .token("hvs.dummy")
+                .build();
+
+        VaultSecretsManagerConnectorSync connector =
+                new VaultSecretsManagerConnectorSync(Mockito.mock(HttpClient.class), authenticator, properties);
+
+        assertThrows(SecretException.class, () -> connector.getSecret("db"));
+    }
+
+    @SneakyThrows
+    @Test
     void testLoginErrorIsPropagatedWithoutRequestingSecret() {
 
         MockWebServer server = new MockWebServer();
