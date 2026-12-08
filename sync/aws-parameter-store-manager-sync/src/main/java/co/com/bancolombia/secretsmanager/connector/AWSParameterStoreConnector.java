@@ -48,7 +48,10 @@ public class AWSParameterStoreConnector implements GenericManager {
     }
 
     private String getSecretInternal(String secretName) throws SecretException {
-        GetParameterRequest getParameterRequest = GetParameterRequest.builder().name(secretName).build();
+        GetParameterRequest getParameterRequest = GetParameterRequest.builder()
+                .name(secretName)
+                .withDecryption(true)
+                .build();
         GetParameterResponse getParameterResponse;
 
         try {
@@ -57,14 +60,14 @@ public class AWSParameterStoreConnector implements GenericManager {
             throw new SecretException(e.getMessage(), e);
         }
 
-        if (getParameterResponse == null) {
+        if (getParameterResponse == null || getParameterResponse.parameter() == null) {
             throw new SecretException("Secret value is null");
-        } else {
-            if (getParameterResponse.parameter().value() != null) {
-                return getParameterResponse.parameter().value();
-            }
+        }
+        String value = getParameterResponse.parameter().value();
+        if (value == null) {
             throw new SecretException("Parameter " + secretName + " has no value");
         }
+        return value;
     }
 
     /**
