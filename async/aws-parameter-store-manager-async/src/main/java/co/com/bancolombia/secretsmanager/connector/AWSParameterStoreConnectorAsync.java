@@ -56,7 +56,8 @@ public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
                 .mapNotNull(GetParameterResponse::parameter)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(new SecretException("Secret value is null"))))
                 .flatMap(parameter -> Mono.justOrEmpty(parameter.value())
-                        .switchIfEmpty(Mono.error(() -> new SecretException("Secret value is not a String"))))
+                        .switchIfEmpty(Mono.error(() ->
+                                new SecretException("Parameter " + secretName + " has no value"))))
                 .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
                 .doOnError(err -> logger.warning("Error retrieving the secret: " + err.getMessage()));
     }

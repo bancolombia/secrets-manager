@@ -65,7 +65,7 @@ public class AWSParameterStoreConnector implements GenericManager {
         }
         String value = getParameterResponse.parameter().value();
         if (value == null) {
-            throw new SecretException("Secret value is not a String");
+            throw new SecretException("Parameter " + secretName + " has no value");
         }
         return value;
     }
