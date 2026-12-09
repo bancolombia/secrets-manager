@@ -40,8 +40,9 @@ public class AWSSecretManagerConnectorAsync implements GenericManagerAsync {
 
     @Override
     public Mono<String> getSecret(String secretName) {
+        // The cached future is shared by concurrent callers: a caller that cancels must not cancel it for the others.
         return Mono.fromFuture(cache.get(secretName,
-                (s, ex) -> getSecretValue(secretName).toFuture().toCompletableFuture()));
+                (s, ex) -> getSecretValue(secretName).toFuture().toCompletableFuture()), true);
     }
 
     @Override
