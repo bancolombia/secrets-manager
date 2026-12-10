@@ -72,16 +72,18 @@ class AWSParameterStoreConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Secret value is null".equals(err.getMessage()))
+                        && "Empty response from Parameter Store for parameter secretName".equals(err.getMessage()))
                 .verify();
     }
 
     @Test
-    void shouldThrowExceptionWhenSecretValueNull() {
+    void shouldThrowExceptionWhenResponseIsNull() {
         prepareClient("secretValue", false);
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectSubscription()
-                .verifyError(SecretException.class);
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Empty response from Parameter Store for parameter secretName".equals(err.getMessage()))
+                .verify();
     }
 
     @Test
