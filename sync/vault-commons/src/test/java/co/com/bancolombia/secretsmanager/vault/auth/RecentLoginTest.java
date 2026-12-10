@@ -19,7 +19,7 @@ class RecentLoginTest {
 
     @Test
     void theLastTokenIsRecentUntilItsMinimumAgePasses() {
-        recentLogin.record("hvs.token");
+        recentLogin.remember("hvs.token");
 
         now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos() - 1);
         assertTrue(recentLogin.isRecent("hvs.token"));
@@ -30,8 +30,8 @@ class RecentLoginTest {
 
     @Test
     void anOlderTokenIsNotRecent() {
-        recentLogin.record("hvs.old");
-        recentLogin.record("hvs.new");
+        recentLogin.remember("hvs.old");
+        recentLogin.remember("hvs.new");
 
         assertFalse(recentLogin.isRecent("hvs.old"));
         assertTrue(recentLogin.isRecent("hvs.new"));

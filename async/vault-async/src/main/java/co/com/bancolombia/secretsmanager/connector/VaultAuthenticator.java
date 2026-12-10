@@ -232,7 +232,7 @@ public class VaultAuthenticator {
                         .renewable(auth.get("renewable").getAsBoolean())
                         .metadata(gson.fromJson(auth.get("metadata").toString(), mapType))
                         .build())
-                .doOnNext(auth -> recentLogin.record(auth.getClientToken()))
+                .doOnNext(auth -> recentLogin.remember(auth.getClientToken()))
                 .doOnError(err -> logger.severe("Error performing operation with vault: " + err.getMessage()));
     }
 

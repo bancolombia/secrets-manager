@@ -24,10 +24,11 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -237,7 +238,7 @@ class VaulAuthenticatorTest {
         assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
         now.incrementAndGet();
         assertEquals("hvs.second", vaultAuthenticator.login().block().getClientToken());
-        Mockito.verify(httpClient, Mockito.times(2))
+        verify(httpClient, times(2))
                 .sendAsync(Mockito.any(), Mockito.<HttpResponse.BodyHandler<String>>any());
     }
 
@@ -342,7 +343,7 @@ class VaulAuthenticatorTest {
         pending.complete(response);
 
         assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
-        Mockito.verify(httpClient, Mockito.times(1))
+        verify(httpClient, times(1))
                 .sendAsync(Mockito.any(), Mockito.<HttpResponse.BodyHandler<String>>any());
     }
 

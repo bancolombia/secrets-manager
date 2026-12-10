@@ -30,7 +30,7 @@ public final class RecentLogin {
      * Records the token a login has just returned.
      * @param token the client token of the login response
      */
-    public void record(String token) {
+    public void remember(String token) {
         last = new Login(token, nanoClock.getAsLong());
     }
 

@@ -239,7 +239,7 @@ public class VaultAuthenticator {
                     .renewable(authPart.get("renewable").getAsBoolean())
                     .metadata(gson.fromJson(authPart.get("metadata").toString(), mapType))
                     .build();
-            recentLogin.record(auth.getClientToken());
+            recentLogin.remember(auth.getClientToken());
             return auth;
         } catch (IOException e) {
             throw new SecretException(String.format(ERROR_TEMPLATE, Objects.toString(e.getMessage(), e.toString())), e);
