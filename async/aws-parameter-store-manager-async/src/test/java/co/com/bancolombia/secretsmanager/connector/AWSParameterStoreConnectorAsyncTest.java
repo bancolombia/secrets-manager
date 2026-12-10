@@ -161,6 +161,51 @@ class AWSParameterStoreConnectorAsyncTest {
         verify(client, times(1)).getParameter(any(GetParameterRequest.class));
     }
 
+    @Test
+    void shouldEndAHungFetchAndFetchAgainOnTheNextCall() {
+        CompletableFuture<GetParameterResponse> hung = new CompletableFuture<>();
+        prepareSequencedClient(hung, CompletableFuture.completedFuture(parameterResponse("value")));
+
+        StepVerifier.withVirtualTime(() -> connector.getSecret("hungSecret"))
+                .expectSubscription()
+                .thenAwait(AWSParameterStoreConnectorAsync.FETCH_TIMEOUT)
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && err.getCause() instanceof TimeoutException)
+                .verify(Duration.ofSeconds(5));
+        assertTrue(hung.isCancelled(), "the hung SDK request is cancelled when the limit passes");
+
+        StepVerifier.create(connector.getSecret("hungSecret"))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(2)).getParameter(any(GetParameterRequest.class));
+    }
+
+    @Test
+    void shouldKeepAFetchThatAnswersJustBeforeTheLimit() {
+        CompletableFuture<GetParameterResponse> slow = preparePendingClient();
+
+        StepVerifier.withVirtualTime(() -> connector.getSecret("slowSecret"))
+                .expectSubscription()
+                .thenAwait(AWSParameterStoreConnectorAsync.FETCH_TIMEOUT.minusMillis(1))
+                .then(() -> slow.complete(parameterResponse("value")))
+                .expectNext("value")
+                .verifyComplete();
+
+        StepVerifier.create(connector.getSecret("slowSecret"))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(1)).getParameter(any(GetParameterRequest.class));
+    }
+
+    private void prepareSequencedClient(CompletableFuture<GetParameterResponse> first,
+                                        CompletableFuture<GetParameterResponse> second) {
+        when(builder.credentialsProvider(any())).thenReturn(builder);
+        when(builder.region(any())).thenReturn(builder);
+        when(builder.build()).thenReturn(client);
+        when(client.getParameter(any(GetParameterRequest.class))).thenReturn(first).thenReturn(second);
+        connector = new AWSParameterStoreConnectorAsync(config, builder);
+    }
+
     private CompletableFuture<GetParameterResponse> preparePendingClient() {
         CompletableFuture<GetParameterResponse> pending = new CompletableFuture<>();
         when(builder.credentialsProvider(any())).thenReturn(builder);

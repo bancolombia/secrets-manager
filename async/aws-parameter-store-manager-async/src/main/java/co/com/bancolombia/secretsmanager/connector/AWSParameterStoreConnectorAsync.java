@@ -13,11 +13,18 @@ import software.amazon.awssdk.services.ssm.model.GetParameterRequest;
 import software.amazon.awssdk.services.ssm.model.GetParameterResponse;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 
 public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
+
+    /**
+     * Upper bound for one fetch. The cached future is shared and callers cannot cancel it, so a fetch that hangs
+     * must end on its own: it then fails, leaves the cache, and the next call fetches again.
+     */
+    static final Duration FETCH_TIMEOUT = Duration.ofSeconds(5);
 
     private final AWSParameterStoreConfig config;
     private final SsmAsyncClient client;
@@ -54,6 +61,7 @@ public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
                 .withDecryption(true)
                 .build();
         return Mono.fromFuture(() -> client.getParameter(getParameterRequest))
+                .timeout(FETCH_TIMEOUT)
                 .mapNotNull(GetParameterResponse::parameter)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(new SecretException("Secret value is null"))))
                 .flatMap(parameter -> Mono.justOrEmpty(parameter.value())

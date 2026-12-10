@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.times;
@@ -178,6 +179,46 @@ class AWSSecretManagerConnectorAsyncTest {
                 .expectErrorMatches(err -> err instanceof SecretException
                         && err.getCause() instanceof ResourceNotFoundException)
                 .verify();
+    }
+
+    @Test
+    void shouldEndAHungFetchAndFetchAgainOnTheNextCall() {
+        CompletableFuture<GetSecretValueResponse> hung = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("hungSecret")))
+                .thenReturn(hung)
+                .thenReturn(CompletableFuture.completedFuture(
+                        GetSecretValueResponse.builder().secretString("value").build()));
+
+        StepVerifier.withVirtualTime(() -> connector.getSecret("hungSecret"))
+                .expectSubscription()
+                .thenAwait(AWSSecretManagerConnectorAsync.FETCH_TIMEOUT)
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && err.getCause() instanceof TimeoutException)
+                .verify(Duration.ofSeconds(5));
+        assertTrue(hung.isCancelled(), "the hung SDK request is cancelled when the limit passes");
+
+        StepVerifier.create(connector.getSecret("hungSecret"))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(2)).getSecretValue(any(GetSecretValueRequest.class));
+    }
+
+    @Test
+    void shouldKeepAFetchThatAnswersJustBeforeTheLimit() {
+        CompletableFuture<GetSecretValueResponse> slow = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("slowSecret"))).thenReturn(slow);
+
+        StepVerifier.withVirtualTime(() -> connector.getSecret("slowSecret"))
+                .expectSubscription()
+                .thenAwait(AWSSecretManagerConnectorAsync.FETCH_TIMEOUT.minusMillis(1))
+                .then(() -> slow.complete(GetSecretValueResponse.builder().secretString("value").build()))
+                .expectNext("value")
+                .verifyComplete();
+
+        StepVerifier.create(connector.getSecret("slowSecret"))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(1)).getSecretValue(any(GetSecretValueRequest.class));
     }
 
     private GetSecretValueRequest getSecretValueRequest(String secretName) {
