@@ -61,7 +61,9 @@ public class VaultAuthenticator {
                 .switchIfEmpty(Mono.defer(() -> Mono.error(
                         new SecretException("Could not perform login with vault. Please check your configuration")
                 )))
-                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
+                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(
+                        "Error logging in to Vault: "
+                                + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e))
                 .doOnSuccess(this::checkLeaseDurationAgainstCacheExpTime);
     }
 

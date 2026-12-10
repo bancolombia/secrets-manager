@@ -101,7 +101,9 @@ class VaultSecretsManagerConnectorAsyncTest {
                 new VaultSecretsManagerConnectorAsync(httpClient, authenticator, properties);
 
         StepVerifier.create(connector.getSecret("/path1/foo/bar"))
-                .expectErrorMatches(err -> err instanceof SecretException && err.getCause() == ioException)
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Error retrieving secret /path1/foo/bar: Dummy IO Exception".equals(err.getMessage())
+                        && err.getCause() == ioException)
                 .verify();
     }
 

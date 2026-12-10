@@ -3,12 +3,15 @@ package co.com.bancolombia.secretsmanager.vault.ssl;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
@@ -17,6 +20,7 @@ import java.util.Base64;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SslConfigTest {
 
@@ -35,6 +39,7 @@ class SslConfigTest {
         File f = new File("nofile.jks");
         SecretException ex = assertThrows(SecretException.class, () -> new SslConfig().trustStoreFile(f));
         assertInstanceOf(FileNotFoundException.class, ex.getCause());
+        assertTrue(ex.getMessage().startsWith("Error reading trust store file: "));
     }
 
     @SneakyThrows
@@ -50,7 +55,17 @@ class SslConfigTest {
     @Test
     void testHandleFailureToLoadPemCertificate() {
         File f = new File("nofile.pem");
-        assertThrows(SecretException.class, () -> new SslConfig().pemFile(f));
+        SecretException ex = assertThrows(SecretException.class, () -> new SslConfig().pemFile(f));
+        assertTrue(ex.getMessage().startsWith("Error reading PEM file: "));
+    }
+
+    @SneakyThrows
+    @Test
+    void testHandlePemFileThatIsNotACertificate(@TempDir Path dir) {
+        File f = Files.writeString(dir.resolve("not-a-certificate.pem"), "not a certificate").toFile();
+        SslConfig config = new SslConfig().pemFile(f);
+        SecretException ex = assertThrows(SecretException.class, config::build);
+        assertTrue(ex.getMessage().startsWith("Error parsing X.509 certificate: "));
     }
 
     @SneakyThrows
@@ -66,7 +81,8 @@ class SslConfigTest {
     @Test
     void testHandleFailureToLoadKeyStore() {
         File f = new File("nofile.jks");
-        assertThrows(SecretException.class, () -> new SslConfig().keyStoreFile(f, "changeit"));
+        SecretException ex = assertThrows(SecretException.class, () -> new SslConfig().keyStoreFile(f, "changeit"));
+        assertTrue(ex.getMessage().startsWith("Error reading key store file: "));
     }
 
     @SneakyThrows
@@ -86,7 +102,8 @@ class SslConfigTest {
     @Test
     void testHandleFailureToLoadKeyPem() {
         File f = new File("nofile.pem");
-        assertThrows(SecretException.class, () -> new SslConfig().clientKeyPemFile(f));
+        SecretException ex = assertThrows(SecretException.class, () -> new SslConfig().clientKeyPemFile(f));
+        assertTrue(ex.getMessage().startsWith("Error reading client key PEM file: "));
     }
 
     @SneakyThrows

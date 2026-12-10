@@ -70,7 +70,9 @@ public class VaultSecretsManagerConnectorAsync implements GenericManagerAsync {
                     }
                 })
                 .map(data -> GsonUtils.getInstance().modelToString(data.getData().getData()))
-                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
+                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(
+                        "Error retrieving secret " + secretName + ": "
+                                + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e))
                 .doOnError(err -> logger.severe("Error retrieving secret from vault: " + err.getMessage()));
     }
 

@@ -60,7 +60,7 @@ public class SslConfig implements Serializable {
             this.trustStore = this.inputStreamToKeyStore(inputStream, (String) null);
             return this;
         } catch (IOException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error reading trust store file", e);
         }
     }
 
@@ -75,7 +75,7 @@ public class SslConfig implements Serializable {
             this.pemUTF8 = inputStreamToUTF8(input);
             return this;
         } catch (Exception ex) {
-            throw new SecretException(ex.getMessage(), ex);
+            throw error("Error reading PEM file", ex);
         }
     }
 
@@ -91,7 +91,7 @@ public class SslConfig implements Serializable {
             this.keyStorePassword = password;
             return this;
         } catch (IOException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error reading key store file", e);
         }
     }
 
@@ -106,7 +106,7 @@ public class SslConfig implements Serializable {
             this.clientPemUTF8 = inputStreamToUTF8(input);
             return this;
         } catch (IOException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error reading client PEM file", e);
         }
     }
 
@@ -121,7 +121,7 @@ public class SslConfig implements Serializable {
             this.clientKeyPemUTF8 = inputStreamToUTF8(input);
             return this;
         } catch (IOException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error reading client key PEM file", e);
         }
     }
 
@@ -150,7 +150,7 @@ public class SslConfig implements Serializable {
                 trustManagerFactory.init(this.trustStore);
                 trustManagers = trustManagerFactory.getTrustManagers();
             } catch (KeyStoreException | NoSuchAlgorithmException e) {
-                throw new SecretException(e.getMessage(), e);
+                throw error("Error initializing trust manager", e);
             }
         }
 
@@ -163,7 +163,7 @@ public class SslConfig implements Serializable {
                 );
                 keyManagers = keyManagerFactory.getKeyManagers();
             } catch (UnrecoverableKeyException | KeyStoreException | NoSuchAlgorithmException e) {
-                throw new SecretException(e.getMessage(), e);
+                throw error("Error initializing key manager", e);
             }
         }
 
@@ -172,7 +172,7 @@ public class SslConfig implements Serializable {
             lSslContext.init(keyManagers, trustManagers, (SecureRandom) null);
             return lSslContext;
         } catch (KeyManagementException | NoSuchAlgorithmException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error creating SSL context", e);
         }
     }
 
@@ -222,7 +222,7 @@ public class SslConfig implements Serializable {
             return lSslContext;
         } catch (IOException | NoSuchAlgorithmException | KeyStoreException | KeyManagementException |
                  UnrecoverableKeyException | InvalidKeySpecException | CertificateException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error creating SSL context", e);
         }
     }
 
@@ -231,7 +231,7 @@ public class SslConfig implements Serializable {
         try (ByteArrayInputStream pem = new ByteArrayInputStream(pemBytes)) {
             return (X509Certificate) certificateFactory.generateCertificate(pem);
         } catch (IOException | CertificateException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error parsing X.509 certificate", e);
         }
     }
 
@@ -241,8 +241,13 @@ public class SslConfig implements Serializable {
             lKeyStore.load(inputStream, password == null ? null : password.toCharArray());
             return lKeyStore;
         } catch (CertificateException | NoSuchAlgorithmException | IOException | KeyStoreException e) {
-            throw new SecretException(e.getMessage(), e);
+            throw error("Error loading JKS store", e);
         }
+    }
+
+    private static SecretException error(String context, Exception cause) {
+        return new SecretException(context + ": "
+                + (cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName()), cause);
     }
 
     private static String inputStreamToUTF8(InputStream input) throws IOException {

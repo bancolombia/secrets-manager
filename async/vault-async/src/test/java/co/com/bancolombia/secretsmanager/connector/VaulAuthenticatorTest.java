@@ -122,7 +122,7 @@ class VaulAuthenticatorTest {
 
         StepVerifier.create(vaultAuthenticator.login())
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Connection refused".equals(err.getMessage())
+                        && "Error logging in to Vault: Connection refused".equals(err.getMessage())
                         && err.getCause() == ioException)
                 .verify();
     }
