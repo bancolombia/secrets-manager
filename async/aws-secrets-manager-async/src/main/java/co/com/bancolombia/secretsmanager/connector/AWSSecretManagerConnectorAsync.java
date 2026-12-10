@@ -13,10 +13,17 @@ import software.amazon.awssdk.services.secretsmanager.SecretsManagerAsyncClientB
 import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRequest;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 public class AWSSecretManagerConnectorAsync implements GenericManagerAsync {
+
+    /**
+     * Upper bound for one fetch. The cached future is shared and callers cannot cancel it, so a fetch that hangs
+     * must end on its own: it then fails, leaves the cache, and the next call fetches again.
+     */
+    static final Duration FETCH_TIMEOUT = Duration.ofSeconds(5);
 
     private final AWSSecretsManagerConfig config;
     private final SecretsManagerAsyncClient client;
@@ -40,8 +47,9 @@ public class AWSSecretManagerConnectorAsync implements GenericManagerAsync {
 
     @Override
     public Mono<String> getSecret(String secretName) {
+        // The cached future is shared by concurrent callers: a caller that cancels must not cancel it for the others.
         return Mono.fromFuture(cache.get(secretName,
-                (s, ex) -> getSecretValue(secretName).toFuture().toCompletableFuture()));
+                (s, ex) -> getSecretValue(secretName).toFuture().toCompletableFuture()), true);
     }
 
     @Override
@@ -56,6 +64,7 @@ public class AWSSecretManagerConnectorAsync implements GenericManagerAsync {
         GetSecretValueRequest getSecretValueRequest = GetSecretValueRequest.builder().secretId(secretName).build();
 
         return Mono.fromFuture(() -> client.getSecretValue(getSecretValueRequest))
+                .timeout(FETCH_TIMEOUT)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(new SecretException("Secret value is null"))))
                 .flatMap(secretResult -> {
                     if (secretResult.secretString() != null) {

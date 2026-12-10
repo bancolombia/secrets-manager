@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.Disposable;
 import reactor.test.StepVerifier;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
@@ -17,9 +18,15 @@ import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRespon
 import software.amazon.awssdk.services.secretsmanager.model.InvalidParameterException;
 import software.amazon.awssdk.services.secretsmanager.model.ResourceNotFoundException;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -126,6 +133,92 @@ class AWSSecretManagerConnectorAsyncTest {
                         && "Unable to build request".equals(err.getMessage())
                         && err.getCause() instanceof SdkClientException)
                 .verify();
+    }
+
+    @Test
+    void shouldDeliverSecretToOtherCallersWhenOneCallerCancels() {
+        CompletableFuture<GetSecretValueResponse> pending = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("sharedSecret"))).thenReturn(pending);
+
+        Disposable cancelledCaller = connector.getSecret("sharedSecret").subscribe();
+
+        StepVerifier.create(connector.getSecret("sharedSecret"))
+                .then(cancelledCaller::dispose)
+                .then(() -> pending.complete(GetSecretValueResponse.builder().secretString("value").build()))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(1)).getSecretValue(any(GetSecretValueRequest.class));
+    }
+
+    @Test
+    void shouldNotFailOtherCallersWhenOneCallerTimesOut() {
+        CompletableFuture<GetSecretValueResponse> pending = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("sharedSecret"))).thenReturn(pending);
+
+        StepVerifier.create(connector.getSecret("sharedSecret").timeout(Duration.ofMillis(50)))
+                .expectError(TimeoutException.class)
+                .verify(Duration.ofSeconds(5));
+
+        StepVerifier.create(connector.getSecret("sharedSecret"))
+                .then(() -> pending.complete(GetSecretValueResponse.builder().secretString("value").build()))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(1)).getSecretValue(any(GetSecretValueRequest.class));
+    }
+
+    @Test
+    void shouldStillDeliverErrorsToEveryCaller() {
+        CompletableFuture<GetSecretValueResponse> pending = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("sharedSecret"))).thenReturn(pending);
+
+        Disposable cancelledCaller = connector.getSecret("sharedSecret").subscribe(value -> { }, error -> { });
+
+        StepVerifier.create(connector.getSecret("sharedSecret"))
+                .then(cancelledCaller::dispose)
+                .then(() -> pending.completeExceptionally(ResourceNotFoundException.builder().message("gone").build()))
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && err.getCause() instanceof ResourceNotFoundException)
+                .verify();
+    }
+
+    @Test
+    void shouldEndAHungFetchAndFetchAgainOnTheNextCall() {
+        CompletableFuture<GetSecretValueResponse> hung = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("hungSecret")))
+                .thenReturn(hung)
+                .thenReturn(CompletableFuture.completedFuture(
+                        GetSecretValueResponse.builder().secretString("value").build()));
+
+        StepVerifier.withVirtualTime(() -> connector.getSecret("hungSecret"))
+                .expectSubscription()
+                .thenAwait(AWSSecretManagerConnectorAsync.FETCH_TIMEOUT)
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && err.getCause() instanceof TimeoutException)
+                .verify(Duration.ofSeconds(5));
+        assertTrue(hung.isCancelled(), "the hung SDK request is cancelled when the limit passes");
+
+        StepVerifier.create(connector.getSecret("hungSecret"))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(2)).getSecretValue(any(GetSecretValueRequest.class));
+    }
+
+    @Test
+    void shouldKeepAFetchThatAnswersJustBeforeTheLimit() {
+        CompletableFuture<GetSecretValueResponse> slow = new CompletableFuture<>();
+        when(client.getSecretValue(getSecretValueRequest("slowSecret"))).thenReturn(slow);
+
+        StepVerifier.withVirtualTime(() -> connector.getSecret("slowSecret"))
+                .expectSubscription()
+                .thenAwait(AWSSecretManagerConnectorAsync.FETCH_TIMEOUT.minusMillis(1))
+                .then(() -> slow.complete(GetSecretValueResponse.builder().secretString("value").build()))
+                .expectNext("value")
+                .verifyComplete();
+
+        StepVerifier.create(connector.getSecret("slowSecret"))
+                .expectNext("value")
+                .verifyComplete();
+        verify(client, times(1)).getSecretValue(any(GetSecretValueRequest.class));
     }
 
     private GetSecretValueRequest getSecretValueRequest(String secretName) {

@@ -76,15 +76,17 @@ public class VaultAuthenticator {
     private Mono<AuthResponse> loginWithRoleId() {
         return Mono.just(properties.isRoleCredentialsProvided())
                 .filter(c -> c)
+                // The cached login is shared by concurrent callers: one that cancels must not cancel it for the others.
                 .flatMap(c -> Mono.fromFuture(cache.get(properties.getRoleId(),
-                        (s, executor) -> performLoginByRoleId().toFuture().toCompletableFuture())));
+                        (s, executor) -> performLoginByRoleId().toFuture().toCompletableFuture()), true));
     }
 
     private Mono<AuthResponse> loginK8s() {
         return Mono.just(properties.isRoleNameForK8sProvided())
                 .filter(c -> c)
+                // The cached login is shared by concurrent callers: one that cancels must not cancel it for the others.
                 .flatMap(c -> Mono.fromFuture(cache.get(properties.getVaultRoleForK8sAuth(),
-                        (s, executor) -> performLoginWithK8s().toFuture().toCompletableFuture())));
+                        (s, executor) -> performLoginWithK8s().toFuture().toCompletableFuture()), true));
     }
 
     private Mono<AuthResponse> performLoginByRoleId() {

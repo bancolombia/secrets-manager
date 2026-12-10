@@ -43,8 +43,9 @@ public class VaultSecretsManagerConnectorAsync implements GenericManagerAsync {
 
     @Override
     public Mono<String> getSecret(String secretName) throws SecretException {
+        // The cached future is shared by concurrent callers: a caller that cancels must not cancel it for the others.
         return Mono.fromFuture(cache.get(secretName,
-                (s, executor) -> getSecretValue(secretName).toFuture().toCompletableFuture()));
+                (s, executor) -> getSecretValue(secretName).toFuture().toCompletableFuture()), true);
     }
 
     private Mono<String> getSecretValue(String secretName) {
