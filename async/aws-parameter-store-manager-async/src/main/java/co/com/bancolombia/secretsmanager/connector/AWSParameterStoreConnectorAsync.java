@@ -44,7 +44,9 @@ public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
 
     @Override
     public <T> Mono<T> getSecret(String secretName, Class<T> cls) {
-        return Mono.error(new UnsupportedOperationException("Serialization doesn't apply for parameter store connector"));
+        return Mono.error(
+                new UnsupportedOperationException("Serialization doesn't apply for parameter store connector")
+        );
     }
 
     private Mono<String> getSecretValue(String secretName) {
@@ -54,7 +56,8 @@ public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
                 .build();
         return Mono.fromFuture(() -> client.getParameter(getParameterRequest))
                 .mapNotNull(GetParameterResponse::parameter)
-                .switchIfEmpty(Mono.defer(() -> Mono.error(new SecretException("Secret value is null"))))
+                .switchIfEmpty(Mono.defer(() ->
+                        Mono.error(new SecretException("Empty response from SSM for parameter " + secretName))))
                 .flatMap(parameter -> Mono.justOrEmpty(parameter.value())
                         .switchIfEmpty(Mono.error(() ->
                                 new SecretException("Parameter " + secretName + " has no value"))))

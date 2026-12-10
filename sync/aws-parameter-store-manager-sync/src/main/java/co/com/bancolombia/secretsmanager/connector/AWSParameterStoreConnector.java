@@ -61,7 +61,7 @@ public class AWSParameterStoreConnector implements GenericManager {
         }
 
         if (getParameterResponse == null || getParameterResponse.parameter() == null) {
-            throw new SecretException("Secret value is null");
+            throw new SecretException("Empty response from SSM for parameter " + secretName);
         }
         String value = getParameterResponse.parameter().value();
         if (value == null) {
