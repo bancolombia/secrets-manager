@@ -3,6 +3,7 @@ package co.com.bancolombia.secretsmanager.vaultsync.connector;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.vault.K8sTokenReader;
 import co.com.bancolombia.secretsmanager.vault.auth.AuthResponse;
+import co.com.bancolombia.secretsmanager.vault.auth.RecentLogin;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
@@ -12,20 +13,34 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class VaultAuthenticatorTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    /** Drives the token cache expiration and the age of the last login. */
+    private final AtomicLong now = new AtomicLong();
 
     private static final int CONCURRENT_CALLS = 20;
 
@@ -204,13 +219,15 @@ class VaultAuthenticatorTest {
     @SneakyThrows
     @Test
     void testTokenIsNotReusedAfterItsLease() {
-        MockWebServer server = startAuthServer(authResponse("hvs.first", 1), authResponse("hvs.second", 1));
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 10), authResponse("hvs.second", 10));
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
 
             assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
-            // A 1 s lease is cached for 800 ms: wait 1 s for the entry to expire (nothing counts the latch down)
-            assertFalse(new CountDownLatch(1).await(1, TimeUnit.SECONDS));
+            // A 10 s lease is cached for 80% of it: 8 s
+            now.addAndGet(Duration.ofSeconds(8).toNanos() - 1);
+            assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
+            now.incrementAndGet();
             assertEquals("hvs.second", vaultAuthenticator.login().getClientToken());
             assertEquals(2, server.getRequestCount());
         } finally {
@@ -226,15 +243,16 @@ class VaultAuthenticatorTest {
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
             AuthResponse first = vaultAuthenticator.login();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
 
-            assertTrue(vaultAuthenticator.discardIfInvalid(first));
+            assertTrue(vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
             server.takeRequest();
             RecordedRequest lookup = server.takeRequest();
             assertEquals("/v1/auth/token/lookup-self", lookup.getPath());
             assertEquals("hvs.first", lookup.getHeader("X-Vault-Token"));
             assertEquals("hvs.second", vaultAuthenticator.login().getClientToken());
             // Discarding the old token again keeps the new one
-            assertTrue(vaultAuthenticator.discardIfInvalid(first));
+            assertTrue(vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
             assertEquals("hvs.second", vaultAuthenticator.login().getClientToken());
             assertEquals(4, server.getRequestCount());
         } finally {
@@ -249,8 +267,9 @@ class VaultAuthenticatorTest {
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
             AuthResponse first = vaultAuthenticator.login();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
 
-            assertFalse(vaultAuthenticator.discardIfInvalid(first));
+            assertFalse(vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
             assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
             assertEquals(2, server.getRequestCount());
         } finally {
@@ -265,10 +284,139 @@ class VaultAuthenticatorTest {
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
             AuthResponse first = vaultAuthenticator.login();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
 
-            assertFalse(vaultAuthenticator.discardIfInvalid(first));
+            assertFalse(vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
             assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
             assertEquals(2, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testRecentTokenIsKeptWithoutAskingVault() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login();
+
+            // A 403 on a token Vault has just issued is a denied path, so Vault is not asked about the token
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos() - 1);
+            assertFalse(vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
+            assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
+            assertEquals(1, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testInterruptionWhileAskingVaultIsReported() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600), lookupSelf(403));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
+
+            Thread.currentThread().interrupt();
+            SecretException ex = assertThrows(SecretException.class,
+                    () -> vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
+            assertTrue(Thread.interrupted());
+            assertInstanceOf(InterruptedException.class, ex.getCause());
+            assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    @SuppressWarnings("unchecked")
+    void testTokenIsKeptWhenTheLookupFailsUnexpectedly() {
+        HttpResponse<Object> loginResponse = mock(HttpResponse.class);
+        when(loginResponse.statusCode()).thenReturn(200);
+        when(loginResponse.body()).thenReturn(buildSuccessAuthResponse());
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.send(any(), any())).thenAnswer(invocation -> {
+            HttpRequest request = invocation.getArgument(0);
+            if (request.uri().getPath().endsWith("/auth/token/lookup-self")) {
+                throw new IllegalStateException("unexpected client failure");
+            }
+            return loginResponse;
+        });
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxxx")
+                .build();
+        VaultAuthenticator vaultAuthenticator =
+                new VaultAuthenticator(httpClient, properties, new K8sTokenReader(), now::get);
+        AuthResponse first = vaultAuthenticator.login();
+        now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
+
+        assertFalse(vaultAuthenticator.discardIfInvalid(first, TIMEOUT));
+        assertEquals(first.getClientToken(), vaultAuthenticator.login().getClientToken());
+    }
+
+    @SneakyThrows
+    @Test
+    void testLookupUsesTheGivenTimeout() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600),
+                lookupSelf(403).setHeadersDelay(500, TimeUnit.MILLISECONDS));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
+
+            // No answer in time: the token is kept and the caller reports the original 403
+            assertFalse(vaultAuthenticator.discardIfInvalid(first, Duration.ofMillis(50)));
+            assertEquals("hvs.first", vaultAuthenticator.login().getClientToken());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testLoginUsesTheGivenTimeout() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600)
+                .setHeadersDelay(500, TimeUnit.MILLISECONDS));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+
+            SecretException ex = assertThrows(SecretException.class,
+                    () -> vaultAuthenticator.login(Duration.ofMillis(50)));
+            assertInstanceOf(HttpTimeoutException.class, ex.getCause());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
+    void testLoginWaitsForAnotherCallersLoginAtMostTheGivenTimeout() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600)
+                .setHeadersDelay(500, TimeUnit.MILLISECONDS));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            CompletableFuture<AuthResponse> first = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return vaultAuthenticator.login();
+                } catch (SecretException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            // The first login is waiting for Vault
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
+
+            SecretException ex = assertThrows(SecretException.class,
+                    () -> vaultAuthenticator.login(Duration.ofMillis(50)));
+            assertInstanceOf(TimeoutException.class, ex.getCause());
+            assertEquals("hvs.first", first.get(5, TimeUnit.SECONDS).getClientToken());
+            assertEquals(1, server.getRequestCount());
         } finally {
             server.shutdown();
         }
@@ -286,7 +434,8 @@ class VaultAuthenticatorTest {
                 .build()
                 .getVaultAuthenticator();
 
-        assertFalse(vaultAuthenticator.discardIfInvalid(AuthResponse.builder().clientToken("hvs.configured").build()));
+        AuthResponse configured = AuthResponse.builder().clientToken("hvs.configured").build();
+        assertFalse(vaultAuthenticator.discardIfInvalid(configured, TIMEOUT));
     }
 
     @SneakyThrows
@@ -307,10 +456,7 @@ class VaultAuthenticatorTest {
                 .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
                 .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxxx")
                 .build();
-        return VaultSecretManagerConfigurator.builder()
-                .withProperties(properties)
-                .build()
-                .getVaultAuthenticator();
+        return new VaultAuthenticator(HttpClient.newHttpClient(), properties, new K8sTokenReader(), now::get);
     }
 
     private MockResponse authResponse(String token, long leaseSeconds) {

@@ -417,6 +417,29 @@ Authentication with vault can be done in two ways with this library:
 
 For other configurations, you can use the `VaultSecretsManagerProperties` class.
 
+##### Login token cache
+
+The token obtained with AppRole or Kubernetes auth is cached and reused, configured with `authCacheProperties`
+(default: `expireAfter` 600 seconds, `maxSize` 10):
+
+- A token is cached until 80% of its lease (`lease_duration`) has passed, so it is replaced before Vault expires it,
+  and never longer than `expireAfter`. `expireAfter` is therefore a maximum: a token whose lease is shorter is
+  replaced sooner. A token without a lease (`lease_duration` 0) is cached for `expireAfter`.
+- When Vault answers a secret read with `403`, the connector asks Vault whether the token is still valid
+  (`auth/token/lookup-self`, allowed by Vault's `default` policy). Only if the token is invalid (expired or revoked)
+  does it log in again and repeat the read once; otherwise the `403` is reported as a `SecretException`. The check,
+  the new login and the repeated read take 5 seconds at most together: if they need longer, the `403` is reported.
+  A token configured with `token` is never replaced.
+- A token obtained less than 30 seconds ago is kept on a `403` without asking Vault, so a policy that denies the path
+  does not cause a login per read. If the token's policies do not allow `lookup-self`, a denied read logs in again
+  at most once every 30 seconds, and the `connector.VaultAuthenticator` logger warns each time.
+  The other side of this window: a token that stops being valid within 30 seconds of its login (it is revoked, or
+  it runs out of uses because the role sets `token_num_uses`) is not replaced until the window ends, so reads fail
+  with `403` until then. With `token_num_uses`, each `lookup-self` check also takes one of the token's uses.
+
+> **Since 4.6.0:** up to 4.5.6, the token was cached for `expireAfter` whatever its lease, and a token that Vault had
+> already expired or revoked was kept until its cache entry expired.
+
 Create the connector:
 
 ```java

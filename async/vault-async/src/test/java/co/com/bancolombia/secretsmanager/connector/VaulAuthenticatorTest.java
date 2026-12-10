@@ -3,6 +3,7 @@ package co.com.bancolombia.secretsmanager.connector;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.vault.K8sTokenReader;
 import co.com.bancolombia.secretsmanager.vault.auth.AuthResponse;
+import co.com.bancolombia.secretsmanager.vault.auth.RecentLogin;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
@@ -17,9 +18,10 @@ import reactor.test.StepVerifier;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,6 +32,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class VaulAuthenticatorTest {
+
+    /** Drives the token cache expiration and the age of the last login. */
+    private final AtomicLong now = new AtomicLong();
 
     @SneakyThrows
     @Test
@@ -205,21 +210,35 @@ class VaulAuthenticatorTest {
         server.shutdown();
     }
 
-    @SneakyThrows
     @Test
+    @SuppressWarnings("unchecked")
     void testTokenIsNotReusedAfterItsLease() {
-        MockWebServer server = startAuthServer(authResponse("hvs.first", 1), authResponse("hvs.second", 1));
-        try {
-            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+        // Logins that complete at once, so the cache sets the expiration before login() emits
+        HttpResponse<String> first = mock(HttpResponse.class);
+        when(first.statusCode()).thenReturn(200);
+        when(first.body()).thenReturn(authBody("hvs.first", 10));
+        HttpResponse<String> second = mock(HttpResponse.class);
+        when(second.statusCode()).thenReturn(200);
+        when(second.body()).thenReturn(authBody("hvs.second", 10));
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.sendAsync(Mockito.any(), Mockito.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(CompletableFuture.completedFuture(first), CompletableFuture.completedFuture(second));
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxxx")
+                .build();
+        VaultAuthenticator vaultAuthenticator =
+                new VaultAuthenticator(httpClient, properties, new K8sTokenReader(), now::get);
 
-            assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
-            // A 1 s lease is cached for 800 ms: wait 1 s for the entry to expire (nothing counts the latch down)
-            assertFalse(new CountDownLatch(1).await(1, TimeUnit.SECONDS));
-            assertEquals("hvs.second", vaultAuthenticator.login().block().getClientToken());
-            assertEquals(2, server.getRequestCount());
-        } finally {
-            server.shutdown();
-        }
+        assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+        // A 10 s lease is cached for 80% of it: 8 s
+        now.addAndGet(Duration.ofSeconds(8).toNanos() - 1);
+        assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+        now.incrementAndGet();
+        assertEquals("hvs.second", vaultAuthenticator.login().block().getClientToken());
+        Mockito.verify(httpClient, Mockito.times(2))
+                .sendAsync(Mockito.any(), Mockito.<HttpResponse.BodyHandler<String>>any());
     }
 
     @SneakyThrows
@@ -230,6 +249,7 @@ class VaulAuthenticatorTest {
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
             AuthResponse first = vaultAuthenticator.login().block();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
 
             assertEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
             server.takeRequest();
@@ -253,6 +273,7 @@ class VaulAuthenticatorTest {
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
             AuthResponse first = vaultAuthenticator.login().block();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
 
             assertNotEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
             assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
@@ -269,6 +290,7 @@ class VaulAuthenticatorTest {
         try {
             VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
             AuthResponse first = vaultAuthenticator.login().block();
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos());
 
             assertNotEquals(Boolean.TRUE, vaultAuthenticator.discardIfInvalid(first).block());
             assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
@@ -276,6 +298,52 @@ class VaulAuthenticatorTest {
         } finally {
             server.shutdown();
         }
+    }
+
+    @SneakyThrows
+    @Test
+    void testRecentTokenIsKeptWithoutAskingVault() {
+        MockWebServer server = startAuthServer(authResponse("hvs.first", 600));
+        try {
+            VaultAuthenticator vaultAuthenticator = roleIdAuthenticator(server);
+            AuthResponse first = vaultAuthenticator.login().block();
+
+            // A 403 on a token Vault has just issued is a denied path, so Vault is not asked about the token
+            now.addAndGet(RecentLogin.MIN_AGE_TO_DISCARD.toNanos() - 1);
+            assertEquals(Boolean.FALSE, vaultAuthenticator.discardIfInvalid(first).block());
+            assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+            assertEquals(1, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testCancellingALoginDoesNotCancelItForOtherCallers() {
+        CompletableFuture<HttpResponse<String>> pending = new CompletableFuture<>();
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.sendAsync(Mockito.any(), Mockito.<HttpResponse.BodyHandler<String>>any())).thenReturn(pending);
+        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                .host("localhost")
+                .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxxx")
+                .build();
+        VaultAuthenticator vaultAuthenticator =
+                new VaultAuthenticator(httpClient, properties, new K8sTokenReader(), now::get);
+
+        // A caller that gives up (as the connector does after a 403) must not cancel the login other callers share
+        StepVerifier.create(vaultAuthenticator.login().timeout(Duration.ofMillis(50)))
+                .expectError(TimeoutException.class)
+                .verify();
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn(authBody("hvs.first", 600));
+        pending.complete(response);
+
+        assertEquals("hvs.first", vaultAuthenticator.login().block().getClientToken());
+        Mockito.verify(httpClient, Mockito.times(1))
+                .sendAsync(Mockito.any(), Mockito.<HttpResponse.BodyHandler<String>>any());
     }
 
     @SneakyThrows
@@ -315,18 +383,19 @@ class VaulAuthenticatorTest {
                 .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
                 .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxxx")
                 .build();
-        return VaultSecretManagerConfigurator.builder()
-                .withProperties(properties)
-                .build()
-                .getVaultAuthenticator();
+        return new VaultAuthenticator(HttpClient.newHttpClient(), properties, new K8sTokenReader(), now::get);
     }
 
     private MockResponse authResponse(String token, long leaseSeconds) {
         return new MockResponse()
                 .addHeader("Content-Type", "application/json")
-                .setBody(buildSuccessAuthResponse()
-                        .replace("hvs.dummytoken", token)
-                        .replace("\"lease_duration\": 600", "\"lease_duration\": " + leaseSeconds));
+                .setBody(authBody(token, leaseSeconds));
+    }
+
+    private String authBody(String token, long leaseSeconds) {
+        return buildSuccessAuthResponse()
+                .replace("hvs.dummytoken", token)
+                .replace("\"lease_duration\": 600", "\"lease_duration\": " + leaseSeconds);
     }
 
     private MockResponse lookupSelf(int status) {

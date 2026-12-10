@@ -3,10 +3,13 @@ package co.com.bancolombia.secretsmanager.vaultsync.connector;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import com.github.benmanes.caffeine.cache.Cache;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Loads cache entries once per key: concurrent callers of the same key wait for a single load instead of each
@@ -36,12 +39,23 @@ final class CacheLoading<K, V> {
     }
 
     V get(K key, Loader<V> loader) throws SecretException {
+        return get(key, loader, null);
+    }
+
+    /**
+     * Same as {@link #get(Object, Loader)}, but waits for a load that another caller started for at most
+     * {@code maxWait}, and then throws a {@link SecretException} caused by a {@link TimeoutException}. A load that
+     * this caller runs itself is not limited here: its loader must bound it.
+     * @param maxWait how long to wait for another caller's load; {@code null} waits until it ends
+     */
+    V get(K key, Loader<V> loader, Duration maxWait) throws SecretException {
+        Long deadline = maxWait == null ? null : System.nanoTime() + maxWait.toNanos();
         V value = cache.getIfPresent(key);
         // A null value from await means the loading thread was interrupted: load again instead of failing
         while (value == null) {
             CompletableFuture<V> created = new CompletableFuture<>();
             CompletableFuture<V> running = inFlight.putIfAbsent(key, created);
-            value = running == null ? loadOwned(key, created, loader) : await(running);
+            value = running == null ? loadOwned(key, created, loader) : await(running, deadline);
         }
         return value;
     }
@@ -93,9 +107,16 @@ final class CacheLoading<K, V> {
         return false;
     }
 
-    private static <V> V await(CompletableFuture<V> future) throws SecretException {
+    /**
+     * @param deadline the {@link System#nanoTime()} to stop waiting at; {@code null} waits until the load ends
+     */
+    private static <V> V await(CompletableFuture<V> future, Long deadline) throws SecretException {
         try {
-            return future.get();
+            return deadline == null
+                    ? future.get()
+                    : future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw new SecretException("Timed out waiting for a Vault call", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new SecretException("Interrupted while waiting for a Vault call", e);

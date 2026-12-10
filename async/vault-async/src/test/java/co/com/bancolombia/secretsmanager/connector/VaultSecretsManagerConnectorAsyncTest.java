@@ -20,6 +20,7 @@ import reactor.test.StepVerifier;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -255,6 +256,27 @@ class VaultSecretsManagerConnectorAsyncTest {
     }
 
     @SneakyThrows
+    @Test
+    void testForbiddenIsReportedWhenTheRetryRunsOutOfTime() {
+        MockWebServer server = startServer(forbidden("permission denied"));
+        when(authenticator.login()).thenReturn(Mono.just(AuthResponse.builder().clientToken("hvs.dummy").build()));
+        // Vault does not answer whether the token is valid
+        when(authenticator.discardIfInvalid(Mockito.any())).thenReturn(Mono.never());
+        VaultSecretsManagerConnectorAsync connector = new VaultSecretsManagerConnectorAsync(
+                httpClient(server), authenticator, properties(server), Duration.ofMillis(100));
+
+        try {
+            StepVerifier.create(connector.getSecret("/path1/foo/bar"))
+                    .expectErrorMatches(err -> err instanceof SecretException
+                            && "{\"errors\":[\"permission denied\"]}".equals(err.getMessage()))
+                    .verify(Duration.ofSeconds(5));
+            assertEquals(1, server.getRequestCount());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
     private MockWebServer startServer(MockResponse... responses) {
         MockWebServer server = new MockWebServer();
         for (MockResponse response : responses) {
@@ -270,18 +292,25 @@ class VaultSecretsManagerConnectorAsyncTest {
 
     @SneakyThrows
     private VaultSecretsManagerConnectorAsync connector(MockWebServer server) {
-        VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+        return new VaultSecretsManagerConnectorAsync(httpClient(server), authenticator, properties(server));
+    }
+
+    private VaultSecretsManagerProperties properties(MockWebServer server) {
+        return VaultSecretsManagerProperties.builder()
                 .host("localhost")
                 .port(server.getPort())
                 .ssl(false)
                 .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
                 .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxx")
                 .build();
-        HttpClient httpClient = VaultSecretManagerConfigurator.builder()
-                .withProperties(properties)
+    }
+
+    @SneakyThrows
+    private HttpClient httpClient(MockWebServer server) {
+        return VaultSecretManagerConfigurator.builder()
+                .withProperties(properties(server))
                 .build()
                 .getHttpClient();
-        return new VaultSecretsManagerConnectorAsync(httpClient, authenticator, properties);
     }
 
     private String secretPayload() {
