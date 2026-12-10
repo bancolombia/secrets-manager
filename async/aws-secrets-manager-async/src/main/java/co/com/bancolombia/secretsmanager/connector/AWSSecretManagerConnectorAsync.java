@@ -56,13 +56,14 @@ public class AWSSecretManagerConnectorAsync implements GenericManagerAsync {
         GetSecretValueRequest getSecretValueRequest = GetSecretValueRequest.builder().secretId(secretName).build();
 
         return Mono.fromFuture(() -> client.getSecretValue(getSecretValueRequest))
-                .switchIfEmpty(Mono.defer(() -> Mono.error(new SecretException("Secret value is null"))))
+                .switchIfEmpty(Mono.defer(() -> Mono.error(
+                        new SecretException("Empty response from Secrets Manager for secret " + secretName))))
                 .flatMap(secretResult -> {
                     if (secretResult.secretString() != null) {
                         String result = secretResult.secretString();
                         return Mono.just(result);
                     }
-                    return Mono.error(new SecretException("Secret value is not a String"));
+                    return Mono.error(new SecretException("Secret " + secretName + " has no string value"));
                 })
                 .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
                 .doOnError(err -> logger.warning("Error retrieving the secret: " + err.getMessage()));

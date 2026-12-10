@@ -73,14 +73,16 @@ class AWSSecretManagerConnectorTest {
     void shouldThrowExceptionWhenSecretIsNotAString() {
         prepareClient(null, true);
         connector = new AWSSecretManagerConnector("us-east-1", builder);
-        assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertEquals("Secret secretName has no string value", ex.getMessage());
     }
 
     @Test
     void shouldThrowExceptionWhenSecretResultIsNull() {
         prepareClient(null, false);
         connector = new AWSSecretManagerConnector("us-east-1", builder);
-        assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertEquals("Empty response from Secrets Manager for secret secretName", ex.getMessage());
     }
 
     @Test
