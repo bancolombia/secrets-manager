@@ -4,10 +4,12 @@ import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -135,6 +137,35 @@ class CacheLoadingTest {
         assertInstanceOf(InterruptedException.class, waiterError.get().getCause());
         assertTrue(interruptFlag.get());
         assertEquals("value", loader.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void waiterStopsWaitingWhenItsMaxWaitRunsOut() throws Exception {
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<String> loader = CompletableFuture.supplyAsync(() -> {
+            try {
+                return cache.get("key", () -> {
+                    loading.countDown();
+                    awaitRelease(release);
+                    return "value";
+                });
+            } catch (SecretException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertTrue(loading.await(5, TimeUnit.SECONDS));
+
+        try {
+            SecretException ex = assertThrows(SecretException.class,
+                    () -> cache.get("key", () -> "other", Duration.ofMillis(50)));
+            assertInstanceOf(TimeoutException.class, ex.getCause());
+        } finally {
+            release.countDown();
+        }
+        // The load goes on for its own caller, and its value is cached
+        assertEquals("value", loader.get(5, TimeUnit.SECONDS));
+        assertEquals("value", cache.get("key", () -> "other", Duration.ofMillis(50)));
     }
 
     private static void awaitReleaseIgnoringInterrupt(CountDownLatch release) {
