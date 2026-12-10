@@ -56,8 +56,8 @@ public class AWSParameterStoreConnectorAsync implements GenericManagerAsync {
                 .build();
         return Mono.fromFuture(() -> client.getParameter(getParameterRequest))
                 .mapNotNull(GetParameterResponse::parameter)
-                .switchIfEmpty(Mono.defer(() ->
-                        Mono.error(new SecretException("Empty response from SSM for parameter " + secretName))))
+                .switchIfEmpty(Mono.defer(() -> Mono.error(
+                        new SecretException("Empty response from Parameter Store for parameter " + secretName))))
                 .flatMap(parameter -> Mono.justOrEmpty(parameter.value())
                         .switchIfEmpty(Mono.error(() ->
                                 new SecretException("Parameter " + secretName + " has no value"))))

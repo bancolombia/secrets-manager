@@ -57,7 +57,7 @@ class AWSParameterStoreConnectorTest {
         when(client.getParameter(any(GetParameterRequest.class))).thenReturn(GetParameterResponse.builder().build());
 
         SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
-        assertEquals("Empty response from SSM for parameter secretName", ex.getMessage());
+        assertEquals("Empty response from Parameter Store for parameter secretName", ex.getMessage());
     }
 
     @Test
@@ -65,7 +65,7 @@ class AWSParameterStoreConnectorTest {
         prepareClient("secretValue", false);
         connector = new AWSParameterStoreConnector("us-east-1", builder);
         SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
-        assertEquals("Empty response from SSM for parameter secretName", ex.getMessage());
+        assertEquals("Empty response from Parameter Store for parameter secretName", ex.getMessage());
     }
 
     @Test

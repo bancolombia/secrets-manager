@@ -72,7 +72,7 @@ class AWSParameterStoreConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Empty response from SSM for parameter secretName".equals(err.getMessage()))
+                        && "Empty response from Parameter Store for parameter secretName".equals(err.getMessage()))
                 .verify();
     }
 
@@ -82,7 +82,7 @@ class AWSParameterStoreConnectorAsyncTest {
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectSubscription()
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Empty response from SSM for parameter secretName".equals(err.getMessage()))
+                        && "Empty response from Parameter Store for parameter secretName".equals(err.getMessage()))
                 .verify();
     }
 
