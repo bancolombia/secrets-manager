@@ -114,8 +114,21 @@ class AWSParameterStoreConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Parameter not found".equals(err.getMessage())
+                        && "Error retrieving parameter secretName: Parameter not found".equals(err.getMessage())
                         && err.getCause() instanceof ParameterNotFoundException)
+                .verify();
+    }
+
+    @Test
+    void shouldNameTheParameterWhenTheCauseHasNoMessage() {
+        prepareClient(null, false, false);
+        when(client.getParameter(any(GetParameterRequest.class)))
+                .thenReturn(CompletableFuture.failedFuture(new NullPointerException()));
+
+        StepVerifier.create(connector.getSecret("secretName"))
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Error retrieving parameter secretName: NullPointerException".equals(err.getMessage())
+                        && err.getCause() instanceof NullPointerException)
                 .verify();
     }
 
@@ -127,7 +140,7 @@ class AWSParameterStoreConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Unable to build request".equals(err.getMessage())
+                        && "Error retrieving parameter secretName: Unable to build request".equals(err.getMessage())
                         && err.getCause() instanceof SdkClientException)
                 .verify();
     }

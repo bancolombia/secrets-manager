@@ -65,8 +65,10 @@ public class AWSSecretManagerConnectorAsync implements GenericManagerAsync {
                     }
                     return Mono.error(new SecretException("Secret " + secretName + " has no string value"));
                 })
-                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(e.getMessage(), e))
-                .doOnError(err -> logger.warning("Error retrieving the secret: " + err.getMessage()));
+                .onErrorMap(e -> !(e instanceof SecretException), e -> new SecretException(
+                        "Error retrieving secret " + secretName + ": "
+                                + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e))
+                .doOnError(err -> logger.warning(err.getMessage()));
     }
 
     /**

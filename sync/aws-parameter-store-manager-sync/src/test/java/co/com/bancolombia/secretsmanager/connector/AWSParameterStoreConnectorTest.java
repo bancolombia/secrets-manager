@@ -91,6 +91,20 @@ class AWSParameterStoreConnectorTest {
 
         SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
         assertInstanceOf(ParameterNotFoundException.class, ex.getCause());
+        assertEquals("Error retrieving parameter secretName: ParameterNotFoundException", ex.getMessage());
+    }
+
+    @Test
+    void shouldNameTheParameterWhenTheSdkFails() {
+        prepareClient(null, false, false);
+        connector = new AWSParameterStoreConnector("us-east-1", builder);
+
+        when(client.getParameter(any(GetParameterRequest.class)))
+                .thenThrow(ParameterNotFoundException.builder().message("Parameter not found").build());
+
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertInstanceOf(ParameterNotFoundException.class, ex.getCause());
+        assertEquals("Error retrieving parameter secretName: Parameter not found", ex.getMessage());
     }
 
     private void prepareClient(String data, boolean secretValue) {

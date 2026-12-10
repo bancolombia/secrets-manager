@@ -61,7 +61,8 @@ public class AWSSecretManagerConnector implements GenericManager {
         try {
             getSecretValueResult = client.getSecretValue(getSecretValueRequest);
         } catch (Exception e) {
-            throw new SecretException(e.getMessage(), e);
+            throw new SecretException("Error retrieving secret " + secretName + ": "
+                    + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
         }
 
         if (getSecretValueResult == null) {

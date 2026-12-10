@@ -92,7 +92,9 @@ class AWSSecretManagerConnectorTest {
 
         when(client.getSecretValue(any(GetSecretValueRequest.class))).thenThrow(ResourceNotFoundException.class);
 
-        assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertInstanceOf(ResourceNotFoundException.class, ex.getCause());
+        assertEquals("Error retrieving secret secretName: ResourceNotFoundException", ex.getMessage());
     }
 
     @Test
@@ -104,6 +106,20 @@ class AWSSecretManagerConnectorTest {
 
         SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
         assertInstanceOf(SdkClientException.class, ex.getCause());
+        assertEquals("Error retrieving secret secretName: SdkClientException", ex.getMessage());
+    }
+
+    @Test
+    void shouldNameTheSecretWhenTheSdkFails() {
+        prepareClient(null, false, false);
+        connector = new AWSSecretManagerConnector("us-east-1", builder);
+
+        when(client.getSecretValue(any(GetSecretValueRequest.class)))
+                .thenThrow(SdkClientException.create("Unable to execute HTTP request"));
+
+        SecretException ex = assertThrows(SecretException.class, () -> connector.getSecret("secretName"));
+        assertInstanceOf(SdkClientException.class, ex.getCause());
+        assertEquals("Error retrieving secret secretName: Unable to execute HTTP request", ex.getMessage());
     }
 
     private void prepareClient(String data, boolean secretValue) {

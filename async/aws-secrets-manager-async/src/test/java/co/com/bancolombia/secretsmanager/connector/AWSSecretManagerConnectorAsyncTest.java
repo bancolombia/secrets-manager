@@ -100,8 +100,21 @@ class AWSSecretManagerConnectorAsyncTest {
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectErrorMatches(err ->
                         err instanceof SecretException
-                                && err.getMessage().equals("Secrets Manager can't find the specified secret not found.")
+                                && err.getMessage().equals("Error retrieving secret secretName: "
+                                + "Secrets Manager can't find the specified secret not found.")
                                 && err.getCause() instanceof ResourceNotFoundException)
+                .verify();
+    }
+
+    @Test
+    void shouldNameTheSecretWhenTheCauseHasNoMessage() {
+        when(client.getSecretValue(getSecretValueRequest("secretName")))
+                .thenReturn(CompletableFuture.failedFuture(new NullPointerException()));
+
+        StepVerifier.create(connector.getSecret("secretName"))
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Error retrieving secret secretName: NullPointerException".equals(err.getMessage())
+                        && err.getCause() instanceof NullPointerException)
                 .verify();
     }
 
@@ -115,7 +128,8 @@ class AWSSecretManagerConnectorAsyncTest {
         StepVerifier.create(connector.getSecret("secretNameF$1l"))
                 .expectErrorMatches(err ->
                         err instanceof SecretException
-                                && err.getMessage().equals("The parameter name or value is invalid.")
+                                && err.getMessage().equals("Error retrieving secret secretNameF$1l: "
+                                + "The parameter name or value is invalid.")
                                 && err.getCause() instanceof InvalidParameterException)
                 .verify();
     }
@@ -127,7 +141,7 @@ class AWSSecretManagerConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectErrorMatches(err -> err instanceof SecretException
-                        && "Unable to build request".equals(err.getMessage())
+                        && "Error retrieving secret secretName: Unable to build request".equals(err.getMessage())
                         && err.getCause() instanceof SdkClientException)
                 .verify();
     }

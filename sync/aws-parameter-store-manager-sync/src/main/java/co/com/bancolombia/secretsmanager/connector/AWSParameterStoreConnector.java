@@ -57,7 +57,8 @@ public class AWSParameterStoreConnector implements GenericManager {
         try {
             getParameterResponse = client.getParameter(getParameterRequest);
         } catch (Exception e) {
-            throw new SecretException(e.getMessage(), e);
+            throw new SecretException("Error retrieving parameter " + secretName + ": "
+                    + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
         }
 
         if (getParameterResponse == null || getParameterResponse.parameter() == null) {
