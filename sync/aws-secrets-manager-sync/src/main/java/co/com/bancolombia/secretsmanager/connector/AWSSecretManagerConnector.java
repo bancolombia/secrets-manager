@@ -65,12 +65,12 @@ public class AWSSecretManagerConnector implements GenericManager {
         }
 
         if (getSecretValueResult == null) {
-            throw new SecretException("Secret value is null");
+            throw new SecretException("Empty response from Secrets Manager for secret " + secretName);
         } else {
             if (getSecretValueResult.secretString() != null) {
                 return getSecretValueResult.secretString();
             }
-            throw new SecretException("Secret value is not a String");
+            throw new SecretException("Secret " + secretName + " has no string value");
         }
     }
 

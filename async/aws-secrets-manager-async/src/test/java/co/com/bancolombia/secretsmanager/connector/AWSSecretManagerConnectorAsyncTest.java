@@ -73,7 +73,9 @@ class AWSSecretManagerConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectSubscription()
-                .verifyError(SecretException.class);
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Secret secretName has no string value".equals(err.getMessage()))
+                .verify();
     }
 
     @Test
@@ -83,7 +85,9 @@ class AWSSecretManagerConnectorAsyncTest {
 
         StepVerifier.create(connector.getSecret("secretName"))
                 .expectSubscription()
-                .verifyError(SecretException.class);
+                .expectErrorMatches(err -> err instanceof SecretException
+                        && "Empty response from Secrets Manager for secret secretName".equals(err.getMessage()))
+                .verify();
     }
 
     @Test
