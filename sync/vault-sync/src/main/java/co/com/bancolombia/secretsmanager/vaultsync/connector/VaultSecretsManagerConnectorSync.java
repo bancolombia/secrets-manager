@@ -4,6 +4,7 @@ import co.com.bancolombia.secretsmanager.api.GenericManager;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.commons.utils.GsonUtils;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
+import co.com.bancolombia.secretsmanager.vault.SecretPathEncoder;
 import co.com.bancolombia.secretsmanager.vault.secret.SecretResponse;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -47,14 +48,19 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
     }
 
     private String getSecretValue(String secretName) throws SecretException {
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(this.properties.buildUrl() +
-                        properties.getBaseSecrets() + secretName))
-                .timeout(Duration.ofSeconds(5))
-                .header(CONTENT_TYPE_HEADER, "application/json")
-                .header(AUTH_HEADER, getToken())
-                .GET()
-                .build();
+        final HttpRequest request;
+        try {
+            request = HttpRequest.newBuilder()
+                    .uri(URI.create(this.properties.buildUrl() +
+                            properties.getBaseSecrets() + SecretPathEncoder.encode(secretName)))
+                    .timeout(Duration.ofSeconds(5))
+                    .header(CONTENT_TYPE_HEADER, "application/json")
+                    .header(AUTH_HEADER, getToken())
+                    .GET()
+                    .build();
+        } catch (IllegalArgumentException e) {
+            throw new SecretException(String.format(ERROR_TEMPLATE, Objects.toString(e.getMessage(), e.toString())), e);
+        }
         try {
             HttpResponse<String> httpResponse = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (httpResponse.statusCode() != 200) {
