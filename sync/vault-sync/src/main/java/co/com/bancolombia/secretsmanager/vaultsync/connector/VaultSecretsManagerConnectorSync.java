@@ -4,22 +4,19 @@ import co.com.bancolombia.secretsmanager.api.GenericManager;
 import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.commons.utils.GsonUtils;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
+import co.com.bancolombia.secretsmanager.vault.SecretPathEncoder;
 import co.com.bancolombia.secretsmanager.vault.secret.SecretResponse;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 /**
  * Connector to Vault Secrets Manager for reading secrets.
@@ -60,7 +57,7 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
         try {
             request = HttpRequest.newBuilder()
                     .uri(URI.create(this.properties.buildUrl() +
-                            properties.getBaseSecrets() + encodeSecretPath(secretName)))
+                            properties.getBaseSecrets() + SecretPathEncoder.encode(secretName)))
                     .timeout(Duration.ofSeconds(5))
                     .header(CONTENT_TYPE_HEADER, "application/json")
                     .header(AUTH_HEADER, getToken())
@@ -84,25 +81,6 @@ public class VaultSecretsManagerConnectorSync implements GenericManager {
             Thread.currentThread().interrupt();
             throw new SecretException(String.format(ERROR_TEMPLATE, Objects.toString(e.getMessage(), e.toString())), e);
         }
-    }
-
-    /**
-     * Encodes each path segment of the secret name so characters that are illegal in a URI path
-     * (such as spaces) do not make {@link URI#create(String)} throw {@link IllegalArgumentException}.
-     * Slash separators are preserved.
-     */
-    static String encodeSecretPath(String secretName) {
-        if (secretName == null || secretName.isEmpty()) {
-            return secretName;
-        }
-        return Arrays.stream(secretName.split("/", -1))
-                .map(VaultSecretsManagerConnectorSync::encodePathSegment)
-                .collect(Collectors.joining("/"));
-    }
-
-    private static String encodePathSegment(String segment) {
-        // URLEncoder is form-oriented (+ for space); path segments need %20 instead.
-        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private String getToken() throws SecretException {
