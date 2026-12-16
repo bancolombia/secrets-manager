@@ -83,6 +83,44 @@ class VaultSecretsManagerConnectorAsyncTest {
 
     @SneakyThrows
     @Test
+    void testGetSecretWithCharactersIllegalInUriPath() {
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse()
+                .addHeader("Content-Type", "application/json")
+                .setResponseCode(200)
+                .setBody(secretPayload()));
+        server.start();
+        try {
+            VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
+                    .host("localhost")
+                    .port(server.getPort())
+                    .ssl(false)
+                    .roleId("65903d42-6dd4-2aa3-6a61-xxxxxxxxxx")
+                    .secretId("0cce6d0b-e756-c12e-9729-xxxxxxxxx")
+                    .build();
+
+            HttpClient httpClient = VaultSecretManagerConfigurator.builder()
+                    .withProperties(properties)
+                    .build()
+                    .getHttpClient();
+
+            when(authenticator.login()).thenReturn(Mono.just(AuthResponse.builder().clientToken("hvs.dummy").build()));
+
+            VaultSecretsManagerConnectorAsync connector =
+                    new VaultSecretsManagerConnectorAsync(httpClient, authenticator, properties);
+
+            StepVerifier.create(connector.getSecret("my app/db"))
+                    .expectNextMatches(secret -> secret.contains("password"))
+                    .verifyComplete();
+
+            assertEquals("/v1/kv/data/my%20app/db", server.takeRequest().getPath());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @SneakyThrows
+    @Test
     void testWrapHttpErrorInSecretException() {
         VaultSecretsManagerProperties properties = VaultSecretsManagerProperties.builder()
                 .host("localhost")
