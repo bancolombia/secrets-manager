@@ -5,6 +5,7 @@ import co.com.bancolombia.secretsmanager.api.exceptions.SecretException;
 import co.com.bancolombia.secretsmanager.commons.utils.GsonUtils;
 import co.com.bancolombia.secretsmanager.vault.auth.AuthResponse;
 import co.com.bancolombia.secretsmanager.vault.config.VaultSecretsManagerProperties;
+import co.com.bancolombia.secretsmanager.vault.SecretPathEncoder;
 import co.com.bancolombia.secretsmanager.vault.secret.SecretResponse;
 import com.github.benmanes.caffeine.cache.AsyncCache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -52,7 +53,7 @@ public class VaultSecretsManagerConnectorAsync implements GenericManagerAsync {
                 .map(token ->
                         HttpRequest.newBuilder()
                                 .uri(URI.create(this.properties.buildUrl() +
-                                        properties.getBaseSecrets() + secretName))
+                                        properties.getBaseSecrets() + SecretPathEncoder.encode(secretName)))
                                 .timeout(Duration.ofSeconds(5))
                                 .header(CONTENT_TYPE_HEADER, "application/json")
                                 .header(AUTH_HEADER, token)
